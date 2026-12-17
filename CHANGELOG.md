@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4
+
+- Taken-over lights now come back the way you left them. With "Stay taken over when switched off" on, the integration remembers each taken-over light's brightness and color when it's switched off. When you switch it back on with a plain switch-on (dashboard, HomeKit, a switch), it puts the scene's brightness and color back. This is for bulbs such as Lidl Livarno that forget their color when switched off. It sends this twice, right away and again after 2 seconds, for bulbs that ignore the first command.
+- Recent activity shows "put back its scene/manual brightness and color" when this happens.
+
 ## 0.6.3
 
 - **Recent activity** on the Overview tab: for every light, when and why it was taken over

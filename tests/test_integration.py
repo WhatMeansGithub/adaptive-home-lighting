@@ -688,7 +688,9 @@ async def test_keep_taken_over_through_off_and_on(hass, lights, freezer):
     await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx"}, blocking=True)
     await hass.async_block_till_done()
     assert "light.lifx" in manual(hass)
-    assert len(for_light(lights, "light.lifx")) == 1  # only our own turn_on, nothing adapted
+    sent = for_light(lights, "light.lifx")
+    # our own turn_on, then the scene's brightness put back (never the adapted one)
+    assert len(sent) == 2 and sent[1].data["brightness"] == 50
     # Saving settings (reload) doesn't forget it either
     hass.config_entries.async_update_entry(entry, options={**entry.options, "transition": 5})
     await hass.async_block_till_done()
@@ -722,3 +724,40 @@ async def test_activity_log_explains_takeover(hass, lights, freezer):
     assert texts[0].startswith("taken over") and texts[0].endswith("scene Movie")
     assert texts[1] == "adapting again: switched off"
     assert texts[2] == "switched on (plain switch-on): adapted"
+
+
+async def test_restores_scene_on_bulbs_that_forget_it(hass, lights, freezer):
+    """Lidl Livarno-like bulbs come back white on a plain switch-on: put the scene back."""
+    hass.states.async_set(
+        "light.lifx", "on",
+        {"supported_color_modes": ["color_temp", "hs"], "color_mode": "hs", "hs_color": (300.0, 80.0), "brightness": 255},
+    )
+    hass.states.async_set("scene.galaxy", "x", {"entity_id": ["light.lifx"], "friendly_name": "Galaxy"})
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00", options={"keep_manual_when_off": True})
+
+    async def scene_on(call):
+        hass.states.async_set(
+            "light.lifx", "on",
+            {"supported_color_modes": ["color_temp", "hs"], "color_mode": "hs", "hs_color": (250.0, 90.0), "brightness": 80},
+            context=call.context,
+        )
+
+    hass.services.async_register("scene", "turn_on", scene_on)
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.galaxy"}, blocking=True)
+    freezer.tick(dt.timedelta(seconds=20))
+    await hass.services.async_call("light", "turn_off", {"entity_id": "light.lifx"}, blocking=True)
+    lights.clear()
+    # Switched on from the dashboard; the bulb comes back warm white
+    white = {"supported_color_modes": ["color_temp", "hs"], "color_mode": "color_temp", "color_temp_kelvin": 2700, "brightness": 254}
+    hass.states.async_set("light.lifx", "on", white, context=Context())
+    await hass.async_block_till_done()
+    sent = for_light(lights, "light.lifx")
+    assert sent and sent[-1].data["brightness"] == 80 and tuple(sent[-1].data["hs_color"]) == (250.0, 90.0)
+    assert "color_temp_kelvin" not in sent[-1].data
+    freezer.tick(dt.timedelta(seconds=3))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(for_light(lights, "light.lifx")) == 2  # sent again for slow bulbs
+    assert "light.lifx" in manual(hass)
+    # Without "stay taken over" nothing is restored: it adapts
+    assert hass.data[DOMAIN].remembered == {}

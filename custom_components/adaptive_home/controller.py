@@ -42,6 +42,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_point_in_time,
     async_track_state_change_event,
     async_track_time_interval,
@@ -253,6 +254,42 @@ class WakeRun:
     scheduled: bool = False
 
 
+_COLOR_BY_MODE = {
+    "color_temp": "color_temp_kelvin",
+    "hs": "hs_color",
+    "xy": "xy_color",
+    "rgb": "rgb_color",
+    "rgbw": "rgbw_color",
+    "rgbww": "rgbww_color",
+}
+
+
+def remembered_payload(attrs: Any) -> dict[str, Any]:
+    """turn_on data that brings a light back to these attributes."""
+    data: dict[str, Any] = {}
+    if attrs.get(ATTR_BRIGHTNESS) is not None:
+        data[ATTR_BRIGHTNESS] = attrs[ATTR_BRIGHTNESS]
+    key = _COLOR_BY_MODE.get(str(attrs.get("color_mode")))
+    if key and attrs.get(key) is not None:
+        value = attrs[key]
+        data[key] = list(value) if isinstance(value, list | tuple) else value
+    return data
+
+
+def _same(a: Any, b: Any) -> bool:
+    if a is None:
+        return False
+    if isinstance(b, list):
+        try:
+            return all(abs(float(x) - float(y)) <= 2 for x, y in zip(a, b, strict=True))
+        except (TypeError, ValueError):
+            return False
+    try:
+        return abs(float(a) - float(b)) <= (3 if isinstance(b, int) and b < 256 else 30)
+    except (TypeError, ValueError):
+        return a == b
+
+
 class AdaptiveHomeController:
     """Computes targets and drives the lights."""
 
@@ -301,6 +338,9 @@ class AdaptiveHomeController:
         self.cal_fields: dict[str, tuple[str, str]] = {}
         # What happened to which light and why (shown on the page).
         self.activity: deque[dict[str, str]] = deque(maxlen=80)
+        # Brightness/color of taken-over lights when they were switched off:
+        # some bulbs (Lidl Livarno/Tuya) forget their color on a plain turn_on.
+        self.remembered: dict[str, dict[str, Any]] = {}
         self._unsubs: list[CALLBACK_TYPE] = []
         self._state_unsub: CALLBACK_TYPE | None = None
         self._started = False
@@ -992,6 +1032,7 @@ class AdaptiveHomeController:
             self.manual.pop(eid, None)
             self._manual_since.pop(eid, None)
             self._last_sent.pop(eid, None)
+            self.remembered.pop(eid, None)
         self.notify()
 
     async def _on_light_state(self, event: Event) -> None:
@@ -1003,6 +1044,8 @@ class AdaptiveHomeController:
         if new.state == STATE_OFF:
             if not self.conf.get(CONF_KEEP_MANUAL_OFF):
                 self.reset_manual({eid}, reason="switched off")
+            elif self.manual.get(eid) and old is not None and old.state == STATE_ON:
+                self.remembered[eid] = remembered_payload(old.attributes)
             self._last_sent.pop(eid, None)
             if self.wake:
                 self.wake.lights.discard(eid)
@@ -1041,8 +1084,12 @@ class AdaptiveHomeController:
             return
         if eid in self.managed_lights():
             paused = self.manual.get(eid, set())
+            saved = self.remembered.pop(eid, None)
+            if paused and saved:
+                await self._restore(eid, saved, paused, new.attributes)
             if paused >= {"brightness", "color"}:
-                self.log(eid, "switched on: left alone (still taken over)")
+                if not saved:
+                    self.log(eid, "switched on: left alone (still taken over)")
             elif paused:
                 self.log(eid, f"switched on: adapted, except {' and '.join(sorted(paused))}")
             else:
@@ -1050,6 +1097,49 @@ class AdaptiveHomeController:
             await self.async_apply(
                 transition=self.conf[CONF_INITIAL_TRANSITION], force=True, only={eid}
             )
+
+    async def _restore(
+        self,
+        eid: str,
+        saved: dict[str, Any],
+        paused: set[str],
+        now_attrs: Any,
+    ) -> None:
+        """Put back what a taken-over light had before it was switched off."""
+        data: dict[str, Any] = {}
+        if "brightness" in paused and ATTR_BRIGHTNESS in saved:
+            data[ATTR_BRIGHTNESS] = saved[ATTR_BRIGHTNESS]
+        if "color" in paused:
+            data.update({k: v for k, v in saved.items() if k != ATTR_BRIGHTNESS})
+        if not data:
+            return
+        # Sent even if the light already reports these values: some bulbs
+        # report their old color while actually showing white. Sent twice,
+        # because a few bulbs ignore color commands right after power-on.
+        same = all(_same(now_attrs.get(k), v) for k, v in data.items())
+        self.log(
+            eid,
+            "switched on: put back its scene/manual brightness and color (still taken over)"
+            + (" [it reported them already]" if same else ""),
+        )
+
+        async def _send_restore(_now: Any = None) -> None:
+            state = self.hass.states.get(eid)
+            if state is None or state.state != STATE_ON or not self.manual.get(eid):
+                return
+            try:
+                await self.hass.services.async_call(
+                    "light",
+                    "turn_on",
+                    {ATTR_ENTITY_ID: eid, **data},
+                    blocking=True,
+                    context=self._context(),
+                )
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Could not restore %s", eid)
+
+        await _send_restore()
+        self._unsubs.append(async_call_later(self.hass, 2, _send_restore))
 
     # ------------------------------------------------------------------
     # Wake-up

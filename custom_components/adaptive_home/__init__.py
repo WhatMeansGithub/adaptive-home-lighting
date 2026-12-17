@@ -278,7 +278,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN] = controller
     # Saving settings reloads the integration: keep which lights are taken over.
     if stash := hass.data.pop(MANUAL_STASH, None):
-        controller.manual, controller._manual_since = stash  # noqa: SLF001
+        controller.manual, controller._manual_since, controller.remembered = stash  # noqa: SLF001
 
     @callback
     def _clean_up_and_add_dashboard() -> None:
@@ -312,7 +312,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     controller: AdaptiveHomeController | None = hass.data.get(DOMAIN)
     if controller is not None:
         controller.async_stop()
-        hass.data[MANUAL_STASH] = (controller.manual, controller._manual_since)  # noqa: SLF001
+        hass.data[MANUAL_STASH] = (  # noqa: SLF001
+            controller.manual,
+            controller._manual_since,  # noqa: SLF001
+            controller.remembered,
+        )
     from .panel import async_remove_panel  # noqa: PLC0415
 
     async_remove_panel(hass)
