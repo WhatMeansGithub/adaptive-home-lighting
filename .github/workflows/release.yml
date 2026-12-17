@@ -1,28 +1,46 @@
 name: Release
 
-# When a release is published on GitHub (tag vX.Y.Z), check that the tag
-# matches "version" in manifest.json and attach adaptive_home.zip to it.
-# HACS offers every release as an update.
+# Releases happen by themselves:
+# when the Validate checks pass on main and manifest.json has a version that
+# has no release yet, this creates the tag vX.Y.Z and the GitHub release with
+# adaptive_home.zip attached. HACS then offers it as an update.
+#
+# A release published by hand (tag vX.Y.Z) also gets the zip attached.
 on:
+  workflow_run:
+    workflows: [Validate]
+    types: [completed]
+    branches: [main]
   release:
-    types:
-      - published
+    types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Check tag matches manifest version
+      - name: Read version
+        id: version
         run: |
-          manifest=$(jq -r .version custom_components/adaptive_home/manifest.json)
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$manifest" != "$tag" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match manifest version $manifest"
+          version=$(jq -r .version custom_components/adaptive_home/manifest.json)
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "release" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match manifest version $version"
             exit 1
           fi
 
@@ -31,7 +49,24 @@ jobs:
           cd custom_components/adaptive_home
           zip -r "$GITHUB_WORKSPACE/adaptive_home.zip" . -x '__pycache__/*'
 
-      - name: Attach zip to the release
+      - name: Create the release (if this version has none yet)
+        if: github.event_name != 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, nothing to do."
+            exit 0
+          fi
+          gh release create "$TAG" adaptive_home.zip \
+            --target "$SHA" \
+            --title "$TAG" \
+            --generate-notes
+
+      - name: Attach zip to the published release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" adaptive_home.zip --clobber

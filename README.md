@@ -16,6 +16,8 @@ A Home Assistant custom integration that replaces Adaptive Lighting for your lig
   all lights show the same reference color.
 - **One master switch per function** for all lights: Adaptive lighting, Adapt brightness,
   Adapt color, Sleep mode, Wake-up light. Only these 5 switches go to HomeKit.
+- **Color as color temperature or RGB, per bulb.** Bulbs render the same warmth
+  differently; pick the ones that look better with RGB.
 - **Takeover that works on the first try.** Change one bulb (even through its group) or
   start a scene, and only those bulbs stop adapting until you switch them off.
 - **Wake-up alarms like automations:** add as many as you like, each with its own days,
@@ -91,6 +93,11 @@ longer in the evening.
 brightness. Change each bulb's color offset (+ = cooler, − = warmer) and brightness
 (below 100 % = dimmer) and press Submit to see it; try another reference color too. Tick
 *Done* and submit to save. Closing the dialog undoes the changes.
+
+**Lights.** Which lights take part; lights that keep their own brightness or color;
+*Lights that use RGB for color* (they get the warmth as an RGB color instead of a color
+temperature, which can look closer to other bulbs and go warmer than the bulb's white
+range; bulbs without white LEDs always use RGB); lights that flash when fading.
 
 **Manual changes and takeover** (ideas taken from Adaptive Lighting, implemented anew):
 - *Take over when I change a light*: when you change a light yourself (app, HomeKit,
@@ -196,9 +203,10 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-To release a new version, bump `version` in `custom_components/adaptive_home/manifest.json`,
-push to `main`, then publish a GitHub release with the tag `v` + that version (e.g. `v0.4.0`).
-The release workflow attaches `adaptive_home.zip`, and HACS offers the release as an update.
+To release a new version, bump `version` in `custom_components/adaptive_home/manifest.json`
+and push to `main`. Once the checks pass, the release workflow creates the tag `v` + that
+version (e.g. `v0.4.0`) and the GitHub release with `adaptive_home.zip`, and HACS offers it
+as an update.
 
 ## License and credits
 

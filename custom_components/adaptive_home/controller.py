@@ -17,6 +17,7 @@ from typing import Any
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_RGB_COLOR,
     ATTR_TRANSITION,
     brightness_supported,
     color_supported,
@@ -46,6 +47,7 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 from homeassistant.helpers.sun import get_astral_event_date
+from homeassistant.util import color as color_util
 from homeassistant.util import dt as dt_util
 
 from . import curves
@@ -66,6 +68,7 @@ from .const import (
     CONF_WAKE_ENDS_SLEEP,
     CONF_WAKE_UP,
     CONF_NO_FADE,
+    CONF_USE_RGB,
     CONF_ALARMS,
     CONF_DETECT_NON_HA,
     CONF_ONLY_ON_TURN_ON,
@@ -259,6 +262,7 @@ class AdaptiveHomeController:
         # Alarms skipped because nobody was home: don't re-plan the same ring.
         self._skipped: dict[str, dt.datetime] = {}
         self._no_fade_entries: list[str] = list(conf.get(CONF_NO_FADE) or [])
+        self._rgb_entries: list[str] = list(conf.get(CONF_USE_RGB) or [])
         self.light_options: dict[str, LightOptions] = {}
         self.settings: dict[str, Any] = {}
         for light in conf[CONF_LIGHTS]:
@@ -414,6 +418,20 @@ class AdaptiveHomeController:
             result.update(self._expand(eid))
         return result
 
+    @property
+    def use_rgb(self) -> set[str]:
+        """Bulbs that get their color as RGB instead of a color temperature."""
+        result: set[str] = set()
+        for eid in self._rgb_entries:
+            result.update(self._expand(eid))
+        return result
+
+    def color_as_rgb(self, entity_id: str, modes: list[str]) -> bool:
+        """RGB if picked for this bulb (and it can), or if it has no color temperature."""
+        if not color_supported(modes):
+            return False
+        return entity_id in self.use_rgb or not color_temp_supported(modes)
+
     def managed_lights(self) -> dict[str, LightOptions]:
         """All individual lights, with options inherited from their group."""
         result: dict[str, LightOptions] = {}
@@ -560,17 +578,22 @@ class AdaptiveHomeController:
                 curves.calibrated_brightness(brightness_pct, scale)
             )
         if kelvin is not None:
-            if color_temp_supported(modes):
+            if self.color_as_rgb(entity_id, modes):
+                # The bulb's own RGB, not its white LEDs: can go warmer than
+                # its color temperature range, and looks different on some bulbs.
+                warm = curves.calibrated_color_temp(kelvin, color_offset, 1000, 10000)
+                red, green, blue = color_util.color_temperature_to_rgb(warm)
+                data[ATTR_RGB_COLOR] = (
+                    round(red),
+                    round(green),
+                    round(blue),
+                )
+            elif color_temp_supported(modes):
                 data[ATTR_COLOR_TEMP_KELVIN] = curves.calibrated_color_temp(
                     kelvin,
                     color_offset,
                     state.attributes.get("min_color_temp_kelvin"),
                     state.attributes.get("max_color_temp_kelvin"),
-                )
-            elif color_supported(modes):
-                # HA converts kelvin to a colour for RGB-only lights.
-                data[ATTR_COLOR_TEMP_KELVIN] = curves.calibrated_color_temp(
-                    kelvin, color_offset, 1000, 10000
                 )
         return data
 
@@ -839,6 +862,8 @@ class AdaptiveHomeController:
         if ATTR_BRIGHTNESS in sent and bri is not None and abs(bri - sent[ATTR_BRIGHTNESS]) > 10:
             changed.add("brightness")
         kelvin = new.attributes.get(ATTR_COLOR_TEMP_KELVIN)
+        if ATTR_RGB_COLOR in sent and new.attributes.get("color_mode") == "color_temp":
+            changed.add("color")
         if ATTR_COLOR_TEMP_KELVIN in sent:
             if new.attributes.get("color_mode") not in (None, "color_temp"):
                 changed.add("color")

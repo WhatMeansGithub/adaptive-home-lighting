@@ -146,13 +146,15 @@
           "lights": "Lights to adapt",
           "lights_without_brightness": "Keep their own brightness",
           "lights_without_color": "Keep their own color",
+          "lights_using_rgb": "Lights that use RGB for color",
           "lights_without_fade": "Lights that flash when fading"
         },
         "data_description": {
           "lights": "Single bulbs or groups.",
           "lights_without_brightness": "Color still adapts.",
           "lights_without_color": "Brightness still adapts.",
-          "lights_without_fade": "They get small instant steps instead of fades. Helps with some Lidl/Tuya bulbs."
+          "lights_without_fade": "They get small instant steps instead of fades. Helps with some Lidl/Tuya bulbs.",
+          "lights_using_rgb": "Normally a bulb gets a color temperature (its white LEDs). Pick bulbs here to get the same warmth as an RGB color instead. Some bulbs look better or more alike this way, and RGB can go warmer than the bulb's white range. Bulbs without white LEDs always use RGB."
         }
       },
       "advanced": {

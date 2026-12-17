@@ -52,6 +52,7 @@ from .const import (
     CONF_NO_BRIGHTNESS,
     CONF_NO_COLOR,
     CONF_NO_FADE,
+    CONF_USE_RGB,
     CONF_ONLY_ON_TURN_ON,
     CONF_RESET_ON_SLEEP,
     CONF_SEPARATE_COMMANDS,
@@ -458,7 +459,7 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                 errors[CONF_LIGHTS] = "no_lights"
             else:
                 data = dict(user_input)
-                for key in (CONF_NO_BRIGHTNESS, CONF_NO_COLOR, CONF_NO_FADE):
+                for key in (CONF_NO_BRIGHTNESS, CONF_NO_COLOR, CONF_NO_FADE, CONF_USE_RGB):
                     data.setdefault(key, [])
                 return self._save(data)
         schema = vol.Schema(
@@ -466,6 +467,7 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                 vol.Required(CONF_LIGHTS, default=cur.get(CONF_LIGHTS, [])): LIGHTS,
                 _opt(cur, CONF_NO_BRIGHTNESS, []): LIGHTS,
                 _opt(cur, CONF_NO_COLOR, []): LIGHTS,
+                _opt(cur, CONF_USE_RGB, []): LIGHTS,
                 _opt(cur, CONF_NO_FADE, []): LIGHTS,
             }
         )

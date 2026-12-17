@@ -50,6 +50,7 @@ from .const import (
     CONF_NO_BRIGHTNESS,
     CONF_NO_COLOR,
     CONF_NO_FADE,
+    CONF_USE_RGB,
     CONF_ONLY_ON_TURN_ON,
     CONF_RESET_ON_SLEEP,
     CONF_SEPARATE_COMMANDS,
@@ -207,6 +208,7 @@ def entry_conf(entry: ConfigEntry) -> dict[str, Any]:
             if sub.subentry_type == SUBENTRY_ALARM
         ],
         CONF_NO_FADE: list(merged.get(CONF_NO_FADE) or []),
+        CONF_USE_RGB: list(merged.get(CONF_USE_RGB) or []),
         CONF_INTERVAL: int(merged.get(CONF_INTERVAL, DEFAULT_INTERVAL)),
         CONF_TRANSITION: float(merged.get(CONF_TRANSITION, DEFAULT_TRANSITION)),
         CONF_INITIAL_TRANSITION: float(

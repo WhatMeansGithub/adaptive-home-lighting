@@ -85,6 +85,7 @@ CONF_NO_BRIGHTNESS = "lights_without_brightness"
 CONF_NO_COLOR = "lights_without_color"
 CONF_WAKE_LIGHTS = "wake_up_lights"
 CONF_NO_FADE = "lights_without_fade"
+CONF_USE_RGB = "lights_using_rgb"  # color as RGB instead of color temperature
 
 # Manual-change handling (like Adaptive Lighting's take_over_control)
 CONF_TAKE_OVER = "take_over_control"

@@ -636,3 +636,25 @@ async def test_upgrade_removes_old_entities_keeps_alarms(hass, lights, freezer):
     names = sorted(d.name for d in dr.async_entries_for_config_entry(devices, entry.entry_id))
     assert names == ["Adaptive Home", "Wake-up Friday", "Wake-up Weekend", "Wake-up Workdays"], names
     assert hass.states.get("switch.adaptive_home_adaptive_lighting").state == "on"
+
+
+async def test_rgb_per_bulb(hass, lights, freezer):
+    """A bulb set to RGB gets rgb_color (also during wake-up); others keep kelvin."""
+    await setup(hass, freezer, "2026-12-17 18:00:00+01:00", options={"lights_using_rgb": ["light.lifx"]})
+    lifx = for_light(lights, "light.lifx")[-1].data
+    assert "color_temp_kelvin" not in lifx
+    r, g, b = lifx["rgb_color"]
+    assert r == 255 and g < 200 and b < 120  # warm
+    assert "color_temp_kelvin" in for_light(lights, "light.ikea_1")[-1].data
+    # A bulb with RGB only uses RGB automatically
+    hass.states.async_set("light.rgb_only", "on", {"supported_color_modes": ["hs"]})
+    controller = hass.data[DOMAIN]
+    assert "rgb_color" in controller._light_payload("light.rgb_only", 50, 2700)  # noqa: SLF001
+    # The wake-up ramp too
+    all_off(hass)
+    lights.clear()
+    await hass.services.async_call(DOMAIN, "start_wake_up", {"alarm": "Workdays", "duration": 10}, blocking=True)
+    await hass.async_block_till_done()
+    first = for_light(lights, "light.lifx")[0].data
+    assert "rgb_color" in first and first["brightness"] <= 3
+    assert "color_temp_kelvin" in for_light(lights, "light.ikea_1")[0].data
