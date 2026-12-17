@@ -86,6 +86,10 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+SETUP_URL = {
+    "setup_url": "https://github.com/WhatMeansGithub/adaptive-home-lighting#5-iphone-alarm--wake-up"
+}
+
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 LIGHTS = selector.EntitySelector(
@@ -528,7 +532,9 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                 ),
             }
         )
-        return self.async_show_form(step_id="advanced", data_schema=schema)
+        return self.async_show_form(
+            step_id="advanced", data_schema=schema, description_placeholders=SETUP_URL
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -631,7 +637,10 @@ class WakeAlarmFlow(ConfigSubentryFlow):
                 cur.setdefault(CONF_ALARM_PRESENCE, [])
                 return self.async_create_entry(title=name, data=cur)
         return self.async_show_form(
-            step_id="user", data_schema=self._schema(cur), errors=errors
+            step_id="user",
+            data_schema=self._schema(cur),
+            errors=errors,
+            description_placeholders=SETUP_URL,
         )
 
     async def async_step_reconfigure(
@@ -651,5 +660,8 @@ class WakeAlarmFlow(ConfigSubentryFlow):
                     self._get_entry(), subentry, title=name, data=cur
                 )
         return self.async_show_form(
-            step_id="reconfigure", data_schema=self._schema(cur), errors=errors
+            step_id="reconfigure",
+            data_schema=self._schema(cur),
+            errors=errors,
+            description_placeholders=SETUP_URL,
         )

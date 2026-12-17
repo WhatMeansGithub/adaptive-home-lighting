@@ -186,8 +186,8 @@ class AdaptiveHomePanel extends HTMLElement {
   }
 
   // ------------------------------------------------------------- utilities
-  _t(key) {
-    const text = this._hass.localize(`component.${DOMAIN}.${key}`);
+  _t(key, placeholders) {
+    const text = this._hass.localize(`component.${DOMAIN}.${key}`, placeholders || this._placeholders || {});
     return text || "";
   }
 
@@ -489,6 +489,7 @@ class AdaptiveHomePanel extends HTMLElement {
 
   _renderFlowForm(body, step, opts) {
     const stepId = step.step_id;
+    this._placeholders = step.description_placeholders || {};
     const base = `${opts.prefix}.step.${stepId}`;
     const description = this._t(`${base}.description`);
     // Keep the title (if any) and replace the rest.

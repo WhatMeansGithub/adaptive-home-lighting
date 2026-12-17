@@ -174,7 +174,7 @@
           "interval": "Seconds.",
           "initial_transition": "Seconds.",
           "separate_turn_on_commands": "Recommended for IKEA bulbs that ignore one of the two.",
-          "alarm_sensor": "Optional, and not needed if you use the iOS Shortcut. Wake-up alarms with \"Follow iPhone alarm\" ring at the phone's NEXT alarm time, not when it goes off, so the light can start fading in before it. HA can't read an iPhone's alarms by itself: either the iOS Shortcut sends it ([setup steps](https://github.com/WhatMeansGithub/adaptive-home-lighting#5-iphone-alarm--wake-up)), or pick here any sensor or input_datetime that holds the next alarm time (for example an Android phone's \"Next alarm\" sensor)."
+          "alarm_sensor": "Optional, and not needed if you use the iOS Shortcut. Wake-up alarms with \"Follow iPhone alarm\" ring at the phone's NEXT alarm time, not when it goes off, so the light can start fading in before it. HA can't read an iPhone's alarms by itself: either the iOS Shortcut sends it ([setup steps]({setup_url})), or pick here any sensor or input_datetime that holds the next alarm time (for example an Android phone's \"Next alarm\" sensor)."
         }
       },
       "sun": {
@@ -227,7 +227,7 @@
             "time": "The lights reach full brightness at this time.",
             "days": "Days this alarm rings on.",
             "lights": "Lights that wake you up. Groups are split into their bulbs.",
-            "follow_iphone": "If the iPhone's next alarm is set for one of these days, use it instead of the time above. Needs the iOS Shortcut ([setup steps](https://github.com/WhatMeansGithub/adaptive-home-lighting#5-iphone-alarm--wake-up)) or a next-alarm sensor under Configure → Advanced."
+            "follow_iphone": "If the iPhone's next alarm is set for one of these days, use it instead of the time above. Needs the iOS Shortcut ([setup steps]({setup_url})) or a next-alarm sensor under Configure → Advanced."
           },
           "sections": {
             "presence_section": {
@@ -290,7 +290,7 @@
             "time": "The lights reach full brightness at this time.",
             "days": "Days this alarm rings on.",
             "lights": "Lights that wake you up. Groups are split into their bulbs.",
-            "follow_iphone": "If the iPhone's next alarm is set for one of these days, use it instead of the time above. Needs the iOS Shortcut ([setup steps](https://github.com/WhatMeansGithub/adaptive-home-lighting#5-iphone-alarm--wake-up)) or a next-alarm sensor under Configure → Advanced."
+            "follow_iphone": "If the iPhone's next alarm is set for one of these days, use it instead of the time above. Needs the iOS Shortcut ([setup steps]({setup_url})) or a next-alarm sensor under Configure → Advanced."
           },
           "sections": {
             "presence_section": {
