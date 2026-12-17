@@ -27,6 +27,7 @@
         "description": "Pick what to change. Wake-up alarms are added with \"Add wake-up alarm\" on the integration page.",
         "menu_options": {
           "schedule": "Brightness schedule",
+          "sun": "Sunrise and sunset adjustments",
           "color_sleep": "Color and sleep mode",
           "calibrate": "Calibrate bulbs",
           "manual": "Manual changes and takeover",
@@ -44,13 +45,12 @@
             "data": {
               "morning_follows": "Starts at",
               "brighten_start": "Fixed time",
-              "sunrise_offset": "Sunrise offset",
               "brighten_duration": "Duration"
             },
             "data_description": {
               "brighten_start": "Used when \"Starts at\" is a fixed time.",
-              "sunrise_offset": "Minutes; -30 = half an hour before sunrise.",
-              "brighten_duration": "How long the ramp takes."
+              "brighten_duration": "How long the ramp takes.",
+              "morning_follows": "Sunrise can be shifted under Sunrise and sunset adjustments."
             }
           },
           "evening": {
@@ -59,13 +59,12 @@
             "data": {
               "evening_follows": "Starts at",
               "dim_start": "Fixed time",
-              "sunset_offset": "Sunset offset",
               "dim_duration": "Duration"
             },
             "data_description": {
               "dim_start": "Used when \"Starts at\" is a fixed time.",
-              "sunset_offset": "Minutes; +60 = an hour after sunset.",
-              "dim_duration": "How long the ramp takes."
+              "dim_duration": "How long the ramp takes.",
+              "evening_follows": "Sunset can be shifted under Sunrise and sunset adjustments."
             }
           },
           "levels": {
@@ -83,7 +82,7 @@
       },
       "color_sleep": {
         "title": "Color and sleep mode",
-        "description": "Color temperature follows the sun: warmest from sunset to sunrise, coolest at midday.",
+        "description": "Color temperature follows the sun: warmest from sunset to sunrise, coolest at midday. To keep winter evenings cool for longer, see Sunrise and sunset adjustments.",
         "sections": {
           "color": {
             "name": "Color temperature",
@@ -174,6 +173,26 @@
           "initial_transition": "Seconds.",
           "separate_turn_on_commands": "Recommended for IKEA bulbs that ignore one of the two.",
           "alarm_sensor": "Optional: any timestamp sensor or input_datetime with the next alarm, instead of the iOS Shortcut."
+        }
+      },
+      "sun": {
+        "title": "Sunrise and sunset adjustments",
+        "description": "Shift the sun the lights follow. Example for winter: earliest sunset 19:00 keeps the lights cool and bright until 19:00 instead of turning warm at 16:00. In summer the real, later sunset is used, so nothing needs retuning between seasons.",
+        "data": {
+          "sunrise_offset": "Sunrise offset",
+          "sunset_offset": "Sunset offset",
+          "latest_sunrise": "Latest sunrise",
+          "earliest_sunset": "Earliest sunset",
+          "sun_adjust_color": "Use for color temperature",
+          "sun_adjust_brightness": "Use for brightness"
+        },
+        "data_description": {
+          "sunrise_offset": "Minutes. Negative = earlier (e.g. -60: the lights act as if the sun rose an hour earlier).",
+          "sunset_offset": "Minutes. Positive = later (e.g. +60: the lights stay daytime an hour longer).",
+          "latest_sunrise": "Optional. The sun counts as risen by this time at the latest. Leave empty to use the real sunrise.",
+          "earliest_sunset": "Optional. The sun counts as set at this time at the earliest. Leave empty to use the real sunset.",
+          "sun_adjust_color": "The color curve uses these adjusted times. Off: color follows the real sun.",
+          "sun_adjust_brightness": "Brightness ramps set to follow sunrise or sunset use these adjusted times. Off: the real sun."
         }
       }
     },

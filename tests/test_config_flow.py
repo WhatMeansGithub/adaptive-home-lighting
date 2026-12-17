@@ -49,8 +49,8 @@ async def test_options_schedule_page(hass, lights, freezer):  # noqa: F811
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            "morning": {"morning_follows": "clock", "brighten_start": "06:00:00", "sunrise_offset": 0, "brighten_duration": 60},
-            "evening": {"evening_follows": "clock", "dim_start": "22:00:00", "sunset_offset": 0, "dim_duration": 60},
+            "morning": {"morning_follows": "clock", "brighten_start": "06:00:00", "brighten_duration": 60},
+            "evening": {"evening_follows": "clock", "dim_start": "22:00:00", "dim_duration": 60},
             "levels": {"max_brightness": 90, "min_brightness": 20, "curve": "linear"},
         },
     )
@@ -164,3 +164,54 @@ async def test_add_and_change_alarm(hass, lights, freezer):  # noqa: F811
     await hass.async_block_till_done()
     assert entry.subentries[sub.subentry_id].title == "Mondays"
     assert hass.states.get("sensor.adaptive_home_next_wake_up").state.startswith("2026-12-21T05:00")
+
+
+async def test_sun_page_earliest_sunset(hass, lights, freezer):  # noqa: F811
+    entry = await setup(hass, freezer, "2026-12-17 17:00:00+01:00")
+    # Real sunset in Berlin is ~16:00: already warmest
+    assert hass.states.get("sensor.adaptive_home_target_color_temperature").state == "2200"
+    result = await open_page(hass, entry, "sun")
+    assert result["step_id"] == "sun"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"sunrise_offset": 0, "sunset_offset": 0, "earliest_sunset": "19:00:00",
+         "sun_adjust_color": True, "sun_adjust_brightness": True},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert int(hass.states.get("sensor.adaptive_home_target_color_temperature").state) > 2500
+    controller = hass.data[DOMAIN]
+    # Summer: the real sunset (~21:30) is later, so the clamp changes nothing
+    import datetime as dt
+    june = dt.datetime(2026, 6, 20, 20, 0, tzinfo=dt.timezone(dt.timedelta(hours=2)))
+    clamped = controller.sun_position(june)
+    controller.settings["earliest_sunset"] = ""
+    assert abs(controller.sun_position(june) - clamped) < 1e-6
+    # Only for brightness: color follows the real sun again
+    result = await open_page(hass, entry, "sun")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"sunrise_offset": 0, "sunset_offset": 0, "earliest_sunset": "19:00:00",
+         "sun_adjust_color": False, "sun_adjust_brightness": True},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.adaptive_home_target_color_temperature").state == "2200"
+    # Clearing the time field removes the clamp
+    result = await open_page(hass, entry, "sun")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"sunrise_offset": 0, "sunset_offset": 0}
+    )
+    await hass.async_block_till_done()
+    assert entry.options["earliest_sunset"] == ""
+
+
+async def test_sun_adjustments_for_brightness_only_when_ticked(hass, lights, freezer):  # noqa: F811
+    entry = await setup(
+        hass, freezer, "2026-12-17 12:00:00+01:00",
+        options={"evening_follows": "sun", "earliest_sunset": "19:00:00", "sun_adjust_brightness": False},
+    )
+    controller = hass.data[DOMAIN]
+    assert controller.ramp_starts()[1].hour == 15  # real sunset ~15:55
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "sun_adjust_brightness": True})
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN].ramp_starts()[1].hour == 19

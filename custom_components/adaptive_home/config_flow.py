@@ -212,6 +212,7 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
             step_id="init",
             menu_options=[
                 "schedule",
+                "sun",
                 "color_sleep",
                 "calibrate",
                 "manual",
@@ -239,7 +240,6 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                         {
                             _opt(cur, "morning_follows"): _choice(BRIGHTNESS_MODES, "morning_follows"),
                             _opt(cur, "brighten_start"): TIME,
-                            _opt(cur, "sunrise_offset"): OFFSET,
                             _opt(cur, "brighten_duration"): DURATION,
                         }
                     ),
@@ -250,7 +250,6 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                         {
                             _opt(cur, "evening_follows"): _choice(BRIGHTNESS_MODES, "evening_follows"),
                             _opt(cur, "dim_start"): TIME,
-                            _opt(cur, "sunset_offset"): OFFSET,
                             _opt(cur, "dim_duration"): DURATION,
                         }
                     ),
@@ -269,6 +268,36 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(step_id="schedule", data_schema=schema)
+
+    # --- Sunrise and sunset --------------------------------------------------
+    async def async_step_sun(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Shift the sun: offsets, latest sunrise / earliest sunset, and what they affect."""
+        from . import SCHEDULE_DEFAULTS  # noqa: PLC0415
+
+        if user_input is not None:
+            data = dict(user_input)
+            # An emptied time field is left out: that means "use the real sun".
+            for key in ("earliest_sunset", "latest_sunrise"):
+                data.setdefault(key, "")
+            return self._save(data)
+        cur = {**SCHEDULE_DEFAULTS, **self._current}
+        fields: dict[Any, Any] = {
+            _opt(cur, "sunrise_offset"): OFFSET,
+            _opt(cur, "sunset_offset"): OFFSET,
+        }
+        for key in ("latest_sunrise", "earliest_sunset"):
+            value = cur.get(key)
+            marker = (
+                vol.Optional(key, description={"suggested_value": str(value)})
+                if value
+                else vol.Optional(key)
+            )
+            fields[marker] = TIME
+        fields[_opt(cur, "sun_adjust_color", True)] = BOOL
+        fields[_opt(cur, "sun_adjust_brightness", True)] = BOOL
+        return self.async_show_form(step_id="sun", data_schema=vol.Schema(fields))
 
     # --- Color and sleep -----------------------------------------------------
     async def async_step_color_sleep(

@@ -131,6 +131,12 @@ S_MORNING_MODE = "morning_follows"
 S_EVENING_MODE = "evening_follows"
 S_SUNRISE_OFFSET = "sunrise_offset"
 S_SUNSET_OFFSET = "sunset_offset"
+# Clamps so winter evenings stay cool/bright without retuning each season.
+S_EARLIEST_SUNSET = "earliest_sunset"
+S_LATEST_SUNRISE = "latest_sunrise"
+# What the sun adjustments (offsets + clamps) apply to.
+S_SUN_ADJUST_COLOR = "sun_adjust_color"
+S_SUN_ADJUST_BRIGHTNESS = "sun_adjust_brightness"
 S_CAL_COLOR_TEMP = "calibration_color_temp"
 S_CAL_BRIGHTNESS = "calibration_brightness"
 
@@ -156,6 +162,10 @@ APPLY_NOW = {
     S_EVENING_MODE,
     S_SUNRISE_OFFSET,
     S_SUNSET_OFFSET,
+    S_EARLIEST_SUNSET,
+    S_LATEST_SUNRISE,
+    S_SUN_ADJUST_COLOR,
+    S_SUN_ADJUST_BRIGHTNESS,
     S_CAL_COLOR_TEMP,
     S_CAL_BRIGHTNESS,
 }
@@ -465,13 +475,16 @@ class AdaptiveHomeController:
             lights.extend(self._alarm_lights(alarm))
         return list(dict.fromkeys(lights))
 
-    def _sun_time(self, event: str, offset_key_: str, now: dt.datetime) -> dt.time | None:
-        """Today's local sunrise/sunset time of day, with its offset."""
-        when = get_astral_event_date(self.hass, event, dt_util.as_local(now).date())
-        if when is None:
+    def _sun_time(self, event: str, now: dt.datetime) -> dt.time | None:
+        """Today's local sunrise/sunset for the brightness ramps."""
+        times = self.sun_times(
+            dt_util.as_local(now).date(),
+            adjusted=bool(self.settings.get(S_SUN_ADJUST_BRIGHTNESS, True)),
+        )
+        if times is None:
             return None
-        when += dt.timedelta(minutes=float(self.settings.get(offset_key_) or 0))
-        return dt_util.as_local(when).time().replace(microsecond=0)
+        stamp = times[0] if event == "sunrise" else times[1]
+        return dt_util.as_local(dt_util.utc_from_timestamp(stamp)).time().replace(microsecond=0)
 
     def ramp_starts(self, now: dt.datetime | None = None) -> tuple[dt.time, dt.time]:
         """(brightening start, dimming start): fixed times or sunrise/sunset."""
@@ -479,9 +492,9 @@ class AdaptiveHomeController:
         up: dt.time = self.settings[S_BRIGHTEN_START]
         down: dt.time = self.settings[S_DIM_START]
         if self.settings.get(S_MORNING_MODE) == "sun":
-            up = self._sun_time("sunrise", S_SUNRISE_OFFSET, now) or up
+            up = self._sun_time("sunrise", now) or up
         if self.settings.get(S_EVENING_MODE) == "sun":
-            down = self._sun_time("sunset", S_SUNSET_OFFSET, now) or down
+            down = self._sun_time("sunset", now) or down
         return up, down
 
     def target_brightness(self, now: dt.datetime | None = None) -> float:
@@ -499,21 +512,67 @@ class AdaptiveHomeController:
             curve=self.settings[S_CURVE],
         )
 
+    def _clamp_time(self, key: str) -> dt.time | None:
+        value = self.settings.get(key)
+        if value in (None, ""):
+            return None
+        if isinstance(value, dt.time):
+            return value
+        try:
+            return dt.time.fromisoformat(str(value))
+        except ValueError:
+            return None
+
+    def sun_times(self, day: dt.date, *, adjusted: bool = True) -> tuple[float, float] | None:
+        """Sunrise and sunset (timestamps) on `day`.
+
+        Adjusted: real sun times plus the offsets, then clamped: sunset is
+        never before "earliest sunset" and sunrise never after "latest
+        sunrise". So in winter the evening stays cool until that time, while
+        in summer the real (later) sunset wins: no retuning between seasons.
+        """
+        rise = get_astral_event_date(self.hass, curves.SUNRISE, day)
+        down = get_astral_event_date(self.hass, curves.SUNSET, day)
+        if rise is None or down is None:
+            return None
+        rise_ts, down_ts = rise.timestamp(), down.timestamp()
+        if not adjusted:
+            return rise_ts, down_ts
+        rise_ts += float(self.settings.get(S_SUNRISE_OFFSET) or 0) * 60
+        down_ts += float(self.settings.get(S_SUNSET_OFFSET) or 0) * 60
+        tz = dt_util.get_default_time_zone()
+        if (latest := self._clamp_time(S_LATEST_SUNRISE)) is not None:
+            rise_ts = min(rise_ts, dt.datetime.combine(day, latest, tz).timestamp())
+        if (earliest := self._clamp_time(S_EARLIEST_SUNSET)) is not None:
+            down_ts = max(down_ts, dt.datetime.combine(day, earliest, tz).timestamp())
+        if down_ts <= rise_ts + 3600:
+            down_ts = rise_ts + 3600
+        return rise_ts, down_ts
+
     def sun_position(self, now: dt.datetime | None = None) -> float | None:
-        """Sun position in [-1, 1] with the sunrise/sunset offsets applied."""
+        """Sun position in [-1, 1] for the color curve (offsets and clamps applied).
+
+        Noon and midnight are put halfway between the (shifted) sunrise and
+        sunset, so the curve stays smooth when they move.
+        """
         now = now or dt_util.utcnow()
-        shift = {
-            curves.SUNRISE: float(self.settings.get(S_SUNRISE_OFFSET) or 0) * 60,
-            curves.SUNSET: float(self.settings.get(S_SUNSET_OFFSET) or 0) * 60,
-        }
-        events: list[tuple[str, float]] = []
         today = dt_util.as_local(now).date()
-        for days in (-1, 0, 1, 2):
-            day = today + dt.timedelta(days=days)
-            for name in (curves.SUNRISE, curves.NOON, curves.SUNSET, curves.MIDNIGHT):
-                when = get_astral_event_date(self.hass, name, day)
-                if when is not None:
-                    events.append((name, when.timestamp() + shift.get(name, 0)))
+        days: list[tuple[float, float]] = []
+        for offset in (-1, 0, 1, 2):
+            times = self.sun_times(
+                today + dt.timedelta(days=offset),
+                adjusted=bool(self.settings.get(S_SUN_ADJUST_COLOR, True)),
+            )
+            if times is None:
+                return None
+            days.append(times)
+        events: list[tuple[str, float]] = []
+        for i, (rise_ts, down_ts) in enumerate(days):
+            events.append((curves.SUNRISE, rise_ts))
+            events.append((curves.NOON, (rise_ts + down_ts) / 2))
+            events.append((curves.SUNSET, down_ts))
+            if i + 1 < len(days):
+                events.append((curves.MIDNIGHT, (down_ts + days[i + 1][0]) / 2))
         try:
             return curves.sun_position(now.timestamp(), events)
         except (ValueError, ZeroDivisionError):

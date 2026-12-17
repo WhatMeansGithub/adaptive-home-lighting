@@ -18,6 +18,8 @@ A Home Assistant custom integration that replaces Adaptive Lighting for your lig
   Adapt color, Sleep mode, Wake-up light. Only these 5 switches go to HomeKit.
 - **Color as color temperature or RGB, per bulb.** Bulbs render the same warmth
   differently; pick the ones that look better with RGB.
+- **Sunrise/sunset adjustments** with *earliest sunset* / *latest sunrise*, for color,
+  brightness or both: winter evenings stay cool without retuning each season.
 - **Takeover that works on the first try.** Change one bulb (even through its group) or
   start a scene, and only those bulbs stop adapting until you switch them off.
 - **Wake-up alarms like automations:** add as many as you like, each with its own days,
@@ -83,8 +85,9 @@ Entities:
 
 **Brightness schedule.** Each day has two ramps: *morning* (night → day brightness) and
 *evening* (day → night brightness). Each starts at a **fixed time** or at **sunrise /
-sunset** plus an offset (minutes, negative = earlier; it also shifts the color curve), and
-takes the set duration (0–240 min). *Curve* shapes the ramps: *slow start* stays bright
+sunset**, and
+takes the set duration (0–240 min). Sunrise/sunset can be shifted under *Sunrise and sunset
+adjustments*. *Curve* shapes the ramps: *slow start* stays bright
 longer in the evening.
 
 **Color temperature** follows the sun: *warmest* from sunset to sunrise, *coolest* at midday.
@@ -98,6 +101,12 @@ brightness. Change each bulb's color offset (+ = cooler, − = warmer) and brigh
 *Lights that use RGB for color* (they get the warmth as an RGB color instead of a color
 temperature, which can look closer to other bulbs and go warmer than the bulb's white
 range; bulbs without white LEDs always use RGB); lights that flash when fading.
+
+**Sunrise and sunset adjustments.** Shift the sun the lights follow: *sunrise/sunset
+offset* (minutes), *latest sunrise* and *earliest sunset* (optional). With earliest sunset
+19:00 the lights stay cool until 19:00 in winter instead of turning warm at 16:00; in summer
+the real, later sunset is used, so nothing needs retuning between seasons. Tick *Use for
+color temperature*, *Use for brightness* (for ramps that follow sunrise/sunset), or both.
 
 **Manual changes and takeover** (ideas taken from Adaptive Lighting, implemented anew):
 - *Take over when I change a light*: when you change a light yourself (app, HomeKit,
@@ -204,9 +213,9 @@ pytest
 ```
 
 To release a new version, bump `version` in `custom_components/adaptive_home/manifest.json`
-and push to `main`. Once the checks pass, the release workflow creates the tag `v` + that
+and push to `main`, with a `## <version>` section in `CHANGELOG.md`. Once the checks pass, the release workflow creates the tag `v` + that
 version (e.g. `v0.4.0`) and the GitHub release with `adaptive_home.zip`, and HACS offers it
-as an update.
+as an update, with that CHANGELOG section as its release notes.
 
 ## License and credits
 
