@@ -21,8 +21,24 @@ reset_manual_control:
         entity:
           domain: light
           multiple: true
+set_manual_control:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: light
+          multiple: true
+    manual_control:
+      default: true
+      selector:
+        boolean:
 start_wake_up:
   fields:
+    alarm:
+      example: "Workdays"
+      selector:
+        text:
     duration:
       selector:
         number:

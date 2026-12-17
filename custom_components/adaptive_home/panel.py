@@ -1,8 +1,7 @@
 """A ready-made "Adaptive Home" dashboard in the sidebar.
 
 It is built live from the entity registry, so it always shows the real
-entity ids, every bulb's calibration, and a short description of each
-setting. It is read-only (like a YAML dashboard): copy its raw config from
+entity ids: master switches, wake-up alarms and a link to the settings. It is read-only (like a YAML dashboard): copy its raw config from
 the editor if you want to make your own version.
 
 This uses Home Assistant's dashboard internals. If they change, the panel is
@@ -21,83 +20,41 @@ from .const import DOMAIN, NAME
 from .controller import (
     S_ADAPT_BRIGHTNESS,
     S_ADAPT_COLOR,
-    S_BRIGHTEN_DURATION,
-    S_BRIGHTEN_START,
-    S_CAL_BRIGHTNESS,
-    S_CAL_COLOR_TEMP,
-    S_CALIBRATION,
-    S_CURVE,
-    S_DIM_DURATION,
-    S_DIM_START,
     S_ENABLED,
-    S_EVENING_MODE,
     S_IPHONE_ALARM,
-    S_MAX_BRIGHTNESS,
-    S_MAX_COLOR_TEMP,
-    S_MIN_BRIGHTNESS,
-    S_MIN_COLOR_TEMP,
-    S_MORNING_MODE,
     S_SLEEP,
-    S_SLEEP_BRIGHTNESS,
-    S_SLEEP_COLOR_TEMP,
-    S_SUNRISE_OFFSET,
-    S_SUNSET_OFFSET,
-    S_WAKE_DURATION,
     S_WAKE_ENABLED,
-    S_WAKE_END_BRIGHTNESS,
-    S_WAKE_END_COLOR_TEMP,
-    S_WAKE_START_BRIGHTNESS,
-    S_WAKE_START_COLOR_TEMP,
-    WEEKDAYS,
     AdaptiveHomeController,
-    offset_key,
-    scale_key,
-    wake_day_on_key,
-    wake_day_time_key,
+    alarm_on_key,
 )
-from .entity import CALIBRATION, MAIN, SCHEDULE, WAKE, bulb_device, light_label, unique_id_for
+from .entity import unique_id_for
 
 _LOGGER = logging.getLogger(__name__)
 
 URL_PATH = "adaptive-home"
+SETTINGS_URL = f"/config/integrations/integration/{DOMAIN}"
 
 TEXT = {
     "intro": (
         "**Adaptive Home** steers all your lights: brightness follows a daily "
         "schedule, color temperature follows the sun. If you change a light by "
-        "hand, that light is left alone until you switch it off."
+        "hand (or with a scene), only that light is left alone until you switch "
+        "it off or press **Resume adaptive lighting**.\n\n"
+        f"All settings are under [Settings → Adaptive Home → Configure]({SETTINGS_URL})."
     ),
     "main": (
         "- **Adaptive lighting**: everything on or off.\n"
         "- **Adapt brightness / Adapt color**: switch one part off, keep the other.\n"
-        "- **Sleep mode**: all lights very dim and warm (values under *Sleep*).\n"
-        "- **Wake-up light**: use the alarms below.\n"
-        "- **Resume all lights**: lights you changed by hand follow the schedule again."
+        "- **Sleep mode**: all lights very dim and warm.\n"
+        "- **Wake-up light**: all wake-up alarms on or off.\n"
+        "- **Resume adaptive lighting**: lights you changed by hand follow the "
+        "schedule again."
     ),
-    "brightness": (
-        "Each day has two ramps. **Brightening** goes from night to day brightness, "
-        "**dimming** goes back. Each ramp starts either at a **fixed time** or at "
-        "**sunrise / sunset** (plus the offset in minutes, e.g. -30 = half an hour "
-        "earlier), and takes the set duration. The **curve** shapes the ramp: "
-        "*slow start* stays bright longer in the evening."
-    ),
-    "color": (
-        "Color temperature follows the sun: warmest from sunset to sunrise, coolest "
-        "at midday. The sunrise and sunset offsets above shift this too."
-    ),
-    "sleep": "Used on all lights while **Sleep mode** is on.",
     "wake": (
-        "The lights fade in before your alarm, ending at the alarm time. The "
-        "**iPhone alarm** (sent by an iOS Shortcut) wins when it's set; otherwise "
-        "each day uses its own time, if that day is switched on. Duration and "
-        "start/end values apply to all wake-up lights."
-    ),
-    "calibration": (
-        "Make different bulbs look the same. Turn **Active** on: every light goes "
-        "to the reference color and brightness. Then change each bulb's **color "
-        "offset** (Kelvin, + = cooler, − = warmer) and **brightness scale** "
-        "(%, below 100 = dimmer) until they match. Turn **Active** off when done; "
-        "the offsets stay applied all the time."
+        "Each alarm fades its lights in before the alarm time. Add, change or "
+        f"remove alarms on the [integration page]({SETTINGS_URL}) with "
+        "**Add wake-up alarm** or the alarm's ⋮ menu. The **iPhone alarm** "
+        "(sent by an iOS Shortcut) is used by alarms with *Follow iPhone alarm* on."
     ),
 }
 
@@ -138,16 +95,16 @@ def build_dashboard(hass: HomeAssistant, controller: AdaptiveHomeController) -> 
     """The dashboard config, with real entity ids."""
     registry = er.async_get(hass)
 
-    def eid(domain: str, key: str, device: str = MAIN) -> str | None:
+    def eid(domain: str, key: str, alarm_id: str | None = None) -> str | None:
         return registry.async_get_entity_id(
-            domain, DOMAIN, unique_id_for(controller.entry_id, key, device)
+            domain, DOMAIN, unique_id_for(controller.entry_id, key, alarm_id)
         )
 
-    def rows(*items: tuple[str, str, str] | tuple[str, str, str, str]) -> list:
+    def rows(*items: tuple[str, str] | tuple[str, str, str | None, str]) -> list:
         out: list[Any] = []
         for item in items:
-            domain, key, device = item[0], item[1], item[2]
-            entity = eid(domain, key, device)
+            alarm_id = item[2] if len(item) > 2 else None
+            entity = eid(item[0], item[1], alarm_id)
             if entity is None:
                 continue
             row: dict[str, Any] = {"entity": entity}
@@ -157,93 +114,39 @@ def build_dashboard(hass: HomeAssistant, controller: AdaptiveHomeController) -> 
         return out
 
     def card(title: str, text: str, entity_rows: list) -> dict:
-        return {
-            "type": "vertical-stack",
-            "cards": [
-                {"type": "markdown", "content": f"### {title}\n{text}"},
-                {"type": "entities", "entities": entity_rows},
-            ],
-        }
+        cards: list[dict[str, Any]] = [
+            {"type": "markdown", "content": f"### {title}\n{text}"}
+        ]
+        if entity_rows:
+            cards.append({"type": "entities", "entities": entity_rows})
+        return {"type": "vertical-stack", "cards": cards}
 
     main_rows = rows(
-        ("switch", S_ENABLED, MAIN),
-        ("switch", S_ADAPT_BRIGHTNESS, MAIN),
-        ("switch", S_ADAPT_COLOR, MAIN),
-        ("switch", S_SLEEP, MAIN),
-        ("switch", S_WAKE_ENABLED, MAIN),
-        ("button", "reset_manual", MAIN),
-        ("sensor", "target_brightness", MAIN),
-        ("sensor", "target_color_temp", MAIN),
-    )
-    brightness_rows = [
-        {"type": "section", "label": "Morning"},
-        *rows(
-            ("select", S_MORNING_MODE, SCHEDULE, "Starts at"),
-            ("time", S_BRIGHTEN_START, SCHEDULE, "Fixed time"),
-            ("number", S_SUNRISE_OFFSET, SCHEDULE, "Sunrise offset (min)"),
-            ("number", S_BRIGHTEN_DURATION, SCHEDULE, "Duration"),
-        ),
-        {"type": "section", "label": "Evening"},
-        *rows(
-            ("select", S_EVENING_MODE, SCHEDULE, "Starts at"),
-            ("time", S_DIM_START, SCHEDULE, "Fixed time"),
-            ("number", S_SUNSET_OFFSET, SCHEDULE, "Sunset offset (min)"),
-            ("number", S_DIM_DURATION, SCHEDULE, "Duration"),
-        ),
-        {"type": "section", "label": "Levels"},
-        *rows(
-            ("number", S_MAX_BRIGHTNESS, SCHEDULE),
-            ("number", S_MIN_BRIGHTNESS, SCHEDULE),
-            ("select", S_CURVE, SCHEDULE),
-        ),
-    ]
-    color_rows = rows(
-        ("number", S_MIN_COLOR_TEMP, SCHEDULE),
-        ("number", S_MAX_COLOR_TEMP, SCHEDULE),
-    )
-    sleep_rows = rows(
-        ("number", S_SLEEP_BRIGHTNESS, SCHEDULE, "Brightness"),
-        ("number", S_SLEEP_COLOR_TEMP, SCHEDULE, "Color"),
+        ("switch", S_ENABLED),
+        ("switch", S_ADAPT_BRIGHTNESS),
+        ("switch", S_ADAPT_COLOR),
+        ("switch", S_SLEEP),
+        ("switch", S_WAKE_ENABLED),
+        ("button", "reset_manual"),
+        ("sensor", "manual_lights"),
     )
     wake_rows: list[Any] = rows(
-        ("switch", S_WAKE_ENABLED, MAIN, "Wake-up light on"),
-        ("sensor", "next_wake_up", WAKE),
-        ("datetime", S_IPHONE_ALARM, WAKE),
+        ("sensor", "next_wake_up"),
+        ("datetime", S_IPHONE_ALARM),
     )
-    wake_rows.append({"type": "section", "label": "Alarm per day"})
-    for day in WEEKDAYS:
-        wake_rows.extend(
-            rows(
-                ("switch", wake_day_on_key(day), WAKE, day.capitalize()),
-                ("time", wake_day_time_key(day), WAKE, f"{day.capitalize()} time"),
-            )
+    for alarm in sorted(controller.alarms.values(), key=lambda a: a.name.lower()):
+        alarm_rows = rows(
+            ("switch", alarm_on_key(alarm.alarm_id), alarm.alarm_id, "On"),
+            ("sensor", "next_ring", alarm.alarm_id, "Next ring"),
+            ("button", "test", alarm.alarm_id, "Test (2 min)"),
         )
-    wake_rows.append({"type": "section", "label": "Sunrise ramp"})
-    wake_rows.extend(
-        rows(
-            ("number", S_WAKE_DURATION, WAKE),
-            ("number", S_WAKE_START_BRIGHTNESS, WAKE),
-            ("number", S_WAKE_END_BRIGHTNESS, WAKE),
-            ("number", S_WAKE_START_COLOR_TEMP, WAKE),
-            ("number", S_WAKE_END_COLOR_TEMP, WAKE),
-            ("button", "test_wake_up", WAKE),
-            ("button", "stop_wake_up", WAKE),
-        )
+        if alarm_rows:
+            wake_rows.append({"type": "section", "label": alarm.name})
+            wake_rows.extend(alarm_rows)
+    status_rows = rows(
+        ("sensor", "target_brightness"),
+        ("sensor", "target_color_temp"),
     )
-    cal_rows: list[Any] = rows(
-        ("switch", S_CALIBRATION, CALIBRATION, "Calibration active"),
-        ("number", S_CAL_COLOR_TEMP, CALIBRATION),
-        ("number", S_CAL_BRIGHTNESS, CALIBRATION),
-    )
-    for bulb in sorted(controller.managed_lights()):
-        device = bulb_device(bulb)
-        bulb_rows = rows(
-            ("number", offset_key(bulb), device, "Color offset"),
-            ("number", scale_key(bulb), device, "Brightness scale"),
-        )
-        if bulb_rows:
-            cal_rows.append({"type": "section", "label": light_label(hass, bulb)})
-            cal_rows.extend(bulb_rows)
 
     return {
         "title": NAME,
@@ -252,14 +155,23 @@ def build_dashboard(hass: HomeAssistant, controller: AdaptiveHomeController) -> 
                 "title": NAME,
                 "path": "home",
                 "icon": "mdi:lightbulb-auto",
-                "cards": [
-                    {"type": "markdown", "content": TEXT["intro"]},
-                    card("Master switches", TEXT["main"], main_rows),
-                    card("Brightness schedule", TEXT["brightness"], brightness_rows),
-                    card("Color temperature", TEXT["color"], color_rows),
-                    card("Sleep mode", TEXT["sleep"], sleep_rows),
-                    card("Wake-up light", TEXT["wake"], wake_rows),
-                    card("Calibration", TEXT["calibration"], cal_rows),
+                "type": "sections",
+                "max_columns": 2,
+                "sections": [
+                    {
+                        "type": "grid",
+                        "cards": [
+                            {"type": "markdown", "content": TEXT["intro"]},
+                            card("Master switches", TEXT["main"], main_rows),
+                        ],
+                    },
+                    {
+                        "type": "grid",
+                        "cards": [
+                            card("Wake-up alarms", TEXT["wake"], wake_rows),
+                            card("Right now", "What the lights are aiming for.", status_rows),
+                        ],
+                    },
                 ],
             }
         ],

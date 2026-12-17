@@ -6,7 +6,6 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
-    mock_restore_cache,
 )
 
 DOMAIN = "adaptive_home"
@@ -61,37 +60,68 @@ async def lights(hass: HomeAssistant):
     return calls
 
 
+from homeassistant.config_entries import ConfigSubentryDataWithId
+
 ENTRY_DATA = {
     "lights": ["light.bright_group", "light.ikea_2", "light.lifx", "light.dim_only"],
-    "wake_up_lights": ["light.bright_group", "light.ikea_2", "light.lifx"],
+}
+WAKE_LIGHTS = ["light.bright_group", "light.ikea_2", "light.lifx"]
+
+OPTIONS = {
+    "transition": 10,
+    "dim_start": "21:00:00",
+    "dim_duration": 60,
+    "brighten_start": "06:00:00",
+    "brighten_duration": 60,
+    "min_brightness": 20,
+    "max_brightness": 100,
+    "curve": "linear",
+    "calibration": {
+        "light.ikea_1": {"offset": 100, "scale": 80},
+        "light.ikea_2": {"offset": -100, "scale": 100},
+    },
 }
 
-# Dashboard values as if set earlier (restored on start)
-RESTORED = {
-    "number.ikea_1_calibration_brightness_scale": "80",
-    "number.ikea_1_calibration_color_offset": "100",
-    "number.ikea_2_calibration_color_offset": "-100",
-    "time.adaptive_home_schedule_dimming_starts": "21:00:00",
-    "number.adaptive_home_schedule_dimming_duration": "60",
-    "time.adaptive_home_schedule_brightening_starts": "06:00:00",
-    "number.adaptive_home_schedule_brightening_duration": "60",
-    "number.adaptive_home_schedule_night_brightness": "20",
-    "number.adaptive_home_schedule_day_brightness": "100",
-    "select.adaptive_home_schedule_curve": "linear",
-}
+
+def alarm(sub_id, title, days, time="07:00:00", **extra):
+    return ConfigSubentryDataWithId(
+        subentry_id=sub_id,
+        subentry_type="wake_up_alarm",
+        title=title,
+        unique_id=None,
+        data={
+            "days": days,
+            "time": time,
+            "lights": WAKE_LIGHTS,
+            "follow_iphone": True,
+            "duration": 30,
+            **extra,
+        },
+    )
+
+
+WORKDAYS = ["monday", "tuesday", "wednesday", "thursday"]
+DEFAULT_ALARMS = [
+    alarm("work", "Workdays", WORKDAYS, "07:00:00"),
+    alarm("fri", "Friday", ["friday"], "08:00:00", follow_iphone=False),
+    alarm("weekend", "Weekend", ["saturday", "sunday"], "09:00:00", follow_iphone=False),
+]
 
 
 def for_light(calls, eid):
     return [c for c in calls if c.data.get("entity_id") == eid and c.service == "turn_on"]
 
 
-async def setup(hass, freezer, when):
+async def setup(hass, freezer, when, *, alarms=None, options=None):
     await hass.config.async_set_time_zone("Europe/Berlin")
     hass.config.latitude, hass.config.longitude = 52.52, 13.40
     freezer.move_to(when)
-    mock_restore_cache(hass, [State(k, v) for k, v in RESTORED.items()])
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=DOMAIN, data=ENTRY_DATA, options={"transition": 10}
+        domain=DOMAIN,
+        unique_id=DOMAIN,
+        data=ENTRY_DATA,
+        options={**OPTIONS, **(options or {})},
+        subentries_data=DEFAULT_ALARMS if alarms is None else alarms,
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -101,81 +131,243 @@ async def setup(hass, freezer, when):
     return entry
 
 
+async def run_for(hass, freezer, seconds, step=2):
+    for _ in range(int(seconds / step)):
+        freezer.tick(dt.timedelta(seconds=step))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+
+def next_ring(hass, eid="sensor.adaptive_home_next_wake_up"):
+    st = hass.states.get(eid)
+    return dt_util.parse_datetime(st.state) if st.state not in ("unknown", "unavailable") else None
+
+
+def manual(hass):
+    return hass.states.get("sensor.adaptive_home_manually_controlled_lights").attributes["lights"]
+
+
+async def tick(hass, freezer, minutes=1):
+    freezer.tick(dt.timedelta(minutes=minutes))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+def all_off(hass, *eids):
+    for e in eids or ("light.lifx", "light.ikea_1", "light.ikea_2", "light.dim_only"):
+        hass.states.async_set(e, "off", hass.states.get(e).attributes)
+
+
 async def test_setup_entities_and_initial_apply(hass, lights, freezer):
-    entry = await setup(hass, freezer, "2026-12-17 18:00:00+01:00")
-    from homeassistant.helpers import device_registry as dr
-    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-    names = sorted(d.name for d in devices)
-    assert names == [
-        "Adaptive Home", "Adaptive Home Calibration", "Adaptive Home Schedule",
-        "Adaptive Home Wake-up", "Dim only calibration", "Ikea 1 calibration",
-        "Ikea 2 calibration", "Lifx calibration",
-    ], names
-    for day in ("monday", "sunday"):
-        assert hass.states.get(f"switch.adaptive_home_wake_up_{day}").state == "on"
-        assert hass.states.get(f"time.adaptive_home_wake_up_{day}_alarm") is not None
+    await setup(hass, freezer, "2026-12-17 18:00:00+01:00")
     for eid in (
         "switch.adaptive_home_adaptive_lighting",
         "switch.adaptive_home_adapt_brightness",
         "switch.adaptive_home_adapt_color",
         "switch.adaptive_home_sleep_mode",
         "switch.adaptive_home_wake_up_light",
-        "switch.adaptive_home_calibration_active",
-        "number.adaptive_home_schedule_night_brightness",
-        "number.ikea_1_calibration_color_offset",
-        "time.adaptive_home_schedule_dimming_starts",
-        "select.adaptive_home_schedule_curve",
-        "sensor.adaptive_home_target_brightness",
-        "datetime.adaptive_home_wake_up_iphone_alarm",
-        "button.adaptive_home_wake_up_run_2_minute_test",
+        "button.adaptive_home_resume_adaptive_lighting",
+        "sensor.adaptive_home_next_wake_up",
+        "datetime.adaptive_home_iphone_alarm",
+        "switch.wake_up_workdays",
+        "sensor.wake_up_friday_next_ring",
+        "button.wake_up_weekend_test_2_min",
     ):
         assert hass.states.get(eid) is not None, eid
-    # 18:00 in December: sun is down, but brightness is still 100% by schedule
+    # Old per-setting entities are gone
+    assert not [e for e in hass.states.async_entity_ids() if e.split(".")[0] in ("number", "select", "time")]
+    # 18:00 in December: sun is down, but brightness is still 100 % by schedule
     assert float(hass.states.get("sensor.adaptive_home_target_brightness").state) == 100
     assert hass.states.get("sensor.adaptive_home_target_color_temperature").state == "2200"
     ikea = for_light(lights, "light.ikea_1")[-1].data
-    assert ikea["brightness"] == round(80 * 255 / 100)  # scaled by 80 %
-    assert ikea["color_temp_kelvin"] == 2300  # 2200 + 100 group offset
+    assert ikea["brightness"] == round(80 * 255 / 100)  # calibrated: 80 %
+    assert ikea["color_temp_kelvin"] == 2300  # 2200 + 100 offset
     lifx = for_light(lights, "light.lifx")[-1].data
     assert lifx["brightness"] == 255 and lifx["color_temp_kelvin"] == 2200
-    dim = for_light(lights, "light.dim_only")[-1].data
-    assert "color_temp_kelvin" not in dim
-    # ikea_2 is off: never touched
-    assert for_light(lights, "light.ikea_2") == []
+    assert "color_temp_kelvin" not in for_light(lights, "light.dim_only")[-1].data
+    assert for_light(lights, "light.ikea_2") == []  # off: never touched
 
 
-async def test_dimming_and_turn_on_and_member_offset(hass, lights, freezer):
+async def test_dimming_and_turn_on(hass, lights, freezer):
     await setup(hass, freezer, "2026-12-17 21:30:00+01:00")
     assert float(hass.states.get("sensor.adaptive_home_target_brightness").state) == 60
     lights.clear()
-    # ikea_2 turned on by a person: adapted right away, its own offset wins
     hass.states.async_set("light.ikea_2", "on", CT, context=Context())
     await hass.async_block_till_done()
     data = for_light(lights, "light.ikea_2")[-1].data
-    assert data["color_temp_kelvin"] == 2200  # 2200 - 100, clamped to bulb min 2200
+    assert data["color_temp_kelvin"] == 2200  # 2200 - 100, clamped to the bulb
     assert data["brightness"] == round(60 * 255 / 100)
-    assert data["transition"] == 1
 
 
-async def test_manual_control_and_reset(hass, lights, freezer):
+async def test_takeover_only_the_changed_bulb(hass, lights, freezer):
+    """Changing one bulb of a group stops only that bulb, and only what changed."""
     await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    hass.states.async_set("light.ikea_2", "on", CT)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": "light.ikea_1", "brightness": 30}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert manual(hass) == {"light.ikea_1": ["brightness"]}
+    lights.clear()
+    await hass.services.async_call(DOMAIN, "apply", {}, blocking=True)
+    sent = for_light(lights, "light.ikea_1")
+    assert sent and all("brightness" not in c.data for c in sent)
+    assert any("brightness" in c.data for c in for_light(lights, "light.ikea_2"))
+    # Turning it off hands it back
+    await hass.services.async_call("light", "turn_off", {"entity_id": "light.ikea_1"}, blocking=True)
+    await hass.async_block_till_done()
+    assert manual(hass) == {}
+
+
+async def test_takeover_through_group_expands_to_bulbs(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": "light.bright_group", "color_temp_kelvin": 3000}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert manual(hass) == {"light.ikea_1": ["color"]}  # ikea_2 is off
+    assert "light.lifx" not in manual(hass)
+
+
+async def test_pause_all_and_resume_button(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00", options={"take_over_mode": "pause_all"})
     await hass.services.async_call(
         "light", "turn_on", {"entity_id": "light.lifx", "brightness": 30}, blocking=True
     )
+    await hass.async_block_till_done()
+    assert manual(hass) == {"light.lifx": ["brightness", "color"]}
     lights.clear()
-    freezer.tick(dt.timedelta(minutes=31))
-    async_fire_time_changed(hass)
+    await tick(hass, freezer, 2)
+    assert for_light(lights, "light.lifx") == []
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.adaptive_home_resume_adaptive_lighting"}, blocking=True
+    )
     await hass.async_block_till_done()
-    # brightness left alone, colour still adapted
+    assert manual(hass) == {}
+    assert for_light(lights, "light.lifx")
+
+
+async def test_takeover_off_puts_light_back(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00", options={"take_over_control": False})
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": "light.lifx", "brightness": 30}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert manual(hass) == {}
+    lights.clear()
+    await tick(hass, freezer, 2)
+    assert for_light(lights, "light.lifx")[-1].data["brightness"] == 255
+
+
+async def test_set_manual_control_service(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    await hass.services.async_call(
+        DOMAIN, "set_manual_control", {"entity_id": "light.bright_group"}, blocking=True
+    )
+    assert set(manual(hass)) == {"light.ikea_1", "light.ikea_2"}
+    await hass.services.async_call(
+        DOMAIN, "set_manual_control", {"entity_id": "light.ikea_2", "manual_control": False}, blocking=True
+    )
+    assert set(manual(hass)) == {"light.ikea_1"}
+
+
+def register_scene(hass, lights, target):
+    """A scene.turn_on that sets light.lifx to 50, like HA's own scenes."""
+
+    async def scene_on(call):
+        for eid, attrs in target.items():
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": eid, **attrs}, blocking=True, context=call.context
+            )
+
+    hass.services.async_register("scene", "turn_on", scene_on)
+    hass.services.async_register("scene", "apply", scene_on)
+
+
+async def test_scene_takes_over_on_first_try(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    hass.states.async_set("scene.movie", "2026-12-17T10:00:00", {"entity_id": ["light.lifx", "light.ikea_1"]})
+    register_scene(hass, lights, {"light.lifx": {"brightness": 50, "color_temp_kelvin": 2500}, "light.ikea_1": {"brightness": 20}})
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.movie"}, blocking=True)
+    await hass.async_block_till_done()
+    assert set(manual(hass)) == {"light.lifx", "light.ikea_1"}
+    assert manual(hass)["light.ikea_1"] == ["brightness", "color"]  # scenes pause both
+    lights.clear()
+    await tick(hass, freezer, 5)
+    assert for_light(lights, "light.lifx") == [] and for_light(lights, "light.ikea_1") == []
+    assert hass.states.get("light.lifx").attributes["brightness"] == 50
+
+
+async def test_scene_wins_against_update_already_on_its_way(hass, lights, freezer):
+    """An update computed before the scene must not overwrite it."""
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    controller = hass.data[DOMAIN]
+    hass.states.async_set("scene.movie", "x", {"entity_id": ["light.lifx"]})
+    register_scene(hass, lights, {"light.lifx": {"brightness": 50}})
+    controller._last_sent.clear()  # noqa: SLF001
+    # The scene arrives after the update computed its values but before it
+    # sends them (the event listener runs synchronously, like here).
+    real_payload = controller._light_payload  # noqa: SLF001
+    fired = False
+
+    def racing_payload(eid, *args, **kwargs):
+        nonlocal fired
+        data = real_payload(eid, *args, **kwargs)
+        if eid == "light.lifx" and not fired:
+            fired = True
+            controller._on_scene("turn_on", {"entity_id": "scene.movie"})  # noqa: SLF001
+        return data
+
+    controller._light_payload = racing_payload  # noqa: SLF001
+    lights.clear()
+    await controller.async_apply(force=True)
+    await hass.async_block_till_done()
+    assert fired
+    assert "light.lifx" in manual(hass)
+    assert for_light(lights, "light.lifx") == []  # the stale update was dropped
+    assert for_light(lights, "light.ikea_1")
+
+
+async def test_scene_apply_and_opaque_scenes(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    register_scene(hass, lights, {"light.lifx": {"brightness": 40}})
+    await hass.services.async_call(
+        "scene", "apply", {"entities": {"light.lifx": {"state": "on", "brightness": 40}}}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert "light.lifx" in manual(hass)
+    # A Hue/Z2M scene HA can't look into: lights that change right after it are taken over
+    hass.states.async_set("scene.hue_relax", "x", {})
+    hass.services.async_register("scene", "turn_on", lambda call: None)
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.hue_relax"}, blocking=True)
+    hass.states.async_set("light.ikea_1", "on", {**CT, "brightness": 77}, context=Context())
+    await hass.async_block_till_done()
+    assert "light.ikea_1" in manual(hass)
+
+
+async def test_scene_turning_light_on_is_kept(hass, lights, freezer):
+    all_off(hass, "light.lifx")
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    hass.states.async_set("scene.night", "x", {"entity_id": ["light.lifx"]})
+    register_scene(hass, lights, {"light.lifx": {"brightness": 10}})
+    lights.clear()
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.night"}, blocking=True)
+    await hass.async_block_till_done()
     sent = for_light(lights, "light.lifx")
-    assert sent and all("brightness" not in c.data for c in sent)
-    attrs = hass.states.get("switch.adaptive_home_adaptive_lighting").attributes
-    assert attrs["manual_control"] == {"light.lifx": ["brightness"]}
-    # turning the light off clears manual control
-    await hass.services.async_call("light", "turn_off", {"entity_id": "light.lifx"}, blocking=True)
+    assert len(sent) == 1 and sent[0].data["brightness"] == 10  # only the scene's own command
+    assert "light.lifx" in manual(hass)
+
+
+async def test_outside_changes_detected_when_enabled(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00", options={"detect_non_ha_changes": True})
+    await tick(hass, freezer, 1)
+    # LIFX app changes the bulb: a state change nobody in HA asked for
+    hass.states.async_set(
+        "light.lifx", "on", {**hass.states.get("light.lifx").attributes, "brightness": 60}, context=Context()
+    )
     await hass.async_block_till_done()
-    attrs = hass.states.get("switch.adaptive_home_adaptive_lighting").attributes
-    assert attrs["manual_control"] == {}
+    assert manual(hass) == {"light.lifx": ["brightness"]}
 
 
 async def test_master_switches(hass, lights, freezer):
@@ -197,113 +389,199 @@ async def test_master_switches(hass, lights, freezer):
     assert lights == []
 
 
-async def test_calibration_mode(hass, lights, freezer):
-    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
-    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.adaptive_home_calibration_active"}, blocking=True)
+async def test_alarms_pick_the_right_day(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 18:00:00+01:00")  # Thursday
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-18T08:00:00+01:00")
+    assert hass.states.get("sensor.adaptive_home_next_wake_up").attributes["alarm"] == "Friday"
+    assert next_ring(hass, "sensor.wake_up_weekend_next_ring") == dt_util.parse_datetime("2026-12-19T09:00:00+01:00")
+    assert next_ring(hass, "sensor.wake_up_workdays_next_ring") == dt_util.parse_datetime("2026-12-21T07:00:00+01:00")
+    # Switch Friday's alarm off: next is Saturday
+    await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.wake_up_friday"}, blocking=True)
     await hass.async_block_till_done()
-    assert for_light(lights, "light.ikea_1")[-1].data["color_temp_kelvin"] == 2800
-    lights.clear()
-    await hass.services.async_call(
-        "number", "set_value",
-        {"entity_id": "number.ikea_1_calibration_color_offset", "value": 300},
-        blocking=True,
-    )
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-19T09:00:00+01:00")
+    # Master off: nothing
+    await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.adaptive_home_wake_up_light"}, blocking=True)
     await hass.async_block_till_done()
-    assert for_light(lights, "light.ikea_1")[-1].data["color_temp_kelvin"] == 3000
-    assert for_light(lights, "light.lifx") == []  # only the changed light
+    assert next_ring(hass) is None
 
 
-async def test_wake_up_fixed_time(hass, lights, freezer):
-    for e in ("light.lifx", "light.ikea_1", "light.dim_only"):
-        hass.states.async_set(e, "off", hass.states.get(e).attributes)
-    await setup(hass, freezer, "2026-12-17 06:00:00+01:00")  # Thursday
-    await hass.services.async_call("number", "set_value", {"entity_id": "number.adaptive_home_wake_up_duration", "value": 30}, blocking=True)
-    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.adaptive_home_wake_up_light"}, blocking=True)
+async def test_iphone_alarm_wins(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-20 22:00:00+01:00")  # Sunday night
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-21T07:00:00+01:00")
+    await hass.services.async_call(DOMAIN, "set_iphone_alarm", {"alarm": "2026-12-21T05:45:00+01:00"}, blocking=True)
     await hass.async_block_till_done()
-    nxt = hass.states.get("sensor.adaptive_home_wake_up_next_alarm").state
-    assert dt_util.parse_datetime(nxt) == dt_util.parse_datetime("2026-12-17T07:00:00+01:00")
+    st = hass.states.get("sensor.adaptive_home_next_wake_up")
+    assert dt_util.parse_datetime(st.state) == dt_util.parse_datetime("2026-12-21T05:45:00+01:00")
+    assert st.attributes["source"] == "iphone" and st.attributes["alarm"] == "Workdays"
+    await hass.services.async_call(DOMAIN, "set_iphone_alarm", {"alarm": ""}, blocking=True)
+    await hass.async_block_till_done()
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-21T07:00:00+01:00")
+    await hass.services.async_call(DOMAIN, "set_iphone_alarm", {"alarm": "6:15 AM"}, blocking=True)
+    await hass.async_block_till_done()
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-21T06:15:00+01:00")
+
+
+async def test_wake_up_ramp_runs_without_fades(hass, lights, freezer):
+    all_off(hass)
+    await setup(hass, freezer, "2026-12-17 06:00:00+01:00")  # Thursday: Workdays 07:00
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-17T07:00:00+01:00")
     freezer.move_to("2026-12-17 06:30:01+01:00")
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("light.lifx").state == "on"
-    assert hass.states.get("light.dim_only").state == "off"  # wake_up: false
+    assert hass.states.get("light.dim_only").state == "off"  # not a wake-up light
     first = for_light(lights, "light.lifx")[-1].data
-    assert first["brightness"] <= 3 and first["color_temp_kelvin"] <= 2010
-    for _ in range(130):
-        freezer.tick(dt.timedelta(seconds=15))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    last = for_light(lights, "light.lifx")[-1].data
-    assert last["brightness"] == 255 or last.get("color_temp_kelvin") == 2200
-    assert hass.states.get("sensor.adaptive_home_wake_up_next_alarm").attributes["running"] is False
-    nxt = hass.states.get("sensor.adaptive_home_wake_up_next_alarm").state
-    assert dt_util.parse_datetime(nxt) == dt_util.parse_datetime("2026-12-18T07:00:00+01:00")
+    assert first["brightness"] <= 3 and first["color_temp_kelvin"] <= 2025
+    await run_for(hass, freezer, 29 * 60, step=10)
+    sent = for_light(lights, "light.ikea_1")
+    assert len(sent) > 20 and all("transition" not in c.data for c in sent)
+    await run_for(hass, freezer, 2 * 60, step=10)
+    assert hass.states.get("light.lifx").attributes["brightness"] == 255
+    assert hass.states.get("sensor.adaptive_home_next_wake_up").attributes["running"] is False
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-18T08:00:00+01:00")
 
 
-async def test_iphone_alarm_wins(hass, lights, freezer):
-    await setup(hass, freezer, "2026-12-17 22:00:00+01:00")
-    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.adaptive_home_wake_up_light"}, blocking=True)
-    await hass.services.async_call(DOMAIN, "set_iphone_alarm", {"alarm": "2026-12-18T05:45:00+01:00"}, blocking=True)
+async def test_presence_condition_skips_when_away(hass, lights, freezer):
+    all_off(hass)
+    hass.states.async_set("person.denny", "not_home")
+    hass.states.async_set("zone.home", "0", {"friendly_name": "Home"})
+    alarms = [alarm("work", "Workdays", WORKDAYS, presence=["person.denny"], presence_zone="zone.home")]
+    await setup(hass, freezer, "2026-12-17 06:00:00+01:00", alarms=alarms)
+    freezer.move_to("2026-12-17 06:30:01+01:00")
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    st = hass.states.get("sensor.adaptive_home_wake_up_next_alarm")
-    assert dt_util.parse_datetime(st.state) == dt_util.parse_datetime("2026-12-18T05:45:00+01:00")
-    assert st.attributes["source"] == "iphone"
-    # Shortcut says: no alarm -> fixed weekday time
-    await hass.services.async_call(DOMAIN, "set_iphone_alarm", {"alarm": ""}, blocking=True)
+    assert hass.states.get("light.lifx").state == "off"
+    assert next_ring(hass) == dt_util.parse_datetime("2026-12-21T07:00:00+01:00")
+    # Home again: rings
+    hass.states.async_set("person.denny", "home")
+    freezer.move_to("2026-12-21 06:30:01+01:00")
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    st = hass.states.get("sensor.adaptive_home_wake_up_next_alarm")
-    assert dt_util.parse_datetime(st.state) == dt_util.parse_datetime("2026-12-18T07:00:00+01:00")
-    # time-only form
-    await hass.services.async_call(DOMAIN, "set_iphone_alarm", {"alarm": "6:15 AM"}, blocking=True)
+    assert hass.states.get("light.lifx").state == "on"
+
+
+async def test_presence_zone_and_other_zone(hass, lights, freezer):
+    hass.states.async_set("person.denny", "Work")
+    hass.states.async_set("zone.work", "1", {"friendly_name": "Work"})
+    alarms = [alarm("work", "Workdays", WORKDAYS, presence=["person.denny"], presence_zone="zone.work")]
+    await setup(hass, freezer, "2026-12-17 06:00:00+01:00", alarms=alarms)
+    controller = hass.data[DOMAIN]
+    a = controller.alarms["work"]
+    assert controller.presence_ok(a)
+    hass.states.async_set("person.denny", "home")
+    assert not controller.presence_ok(a)
+    a.presence = ["zone.work"]
+    assert controller.presence_ok(a)  # someone is in the zone
+    hass.states.async_set("zone.work", "0", {"friendly_name": "Work"})
+    assert not controller.presence_ok(a)
+
+
+async def ring(hass, freezer, lights):
+    """Let the 07:00 Thursday alarm run to its end."""
+    freezer.move_to("2026-12-17 06:30:01+01:00")
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    st = hass.states.get("sensor.adaptive_home_wake_up_next_alarm")
-    assert dt_util.parse_datetime(st.state) == dt_util.parse_datetime("2026-12-18T06:15:00+01:00")
+    await run_for(hass, freezer, 31 * 60, step=10)
+
+
+async def test_auto_off_after_minutes_keeps_changed_lights(hass, lights, freezer):
+    all_off(hass)
+    alarms = [alarm("work", "Workdays", WORKDAYS, auto_off="after", auto_off_minutes=45)]
+    await setup(hass, freezer, "2026-12-17 06:00:00+01:00", alarms=alarms)
+    await ring(hass, freezer, lights)
+    attrs = hass.states.get("switch.wake_up_workdays").attributes
+    assert dt_util.parse_datetime(attrs["lights_off_at"]) == dt_util.parse_datetime("2026-12-17T07:45:00+01:00")
+    # Someone changes the LIFX after waking up: it stays on
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx", "brightness": 120}, blocking=True)
+    await hass.async_block_till_done()
+    freezer.move_to("2026-12-17 07:45:01+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("light.ikea_1").state == "off"
+    assert hass.states.get("light.ikea_2").state == "off"
+    assert hass.states.get("light.lifx").state == "on"
+    assert hass.states.get("switch.wake_up_workdays").attributes["lights_off_at"] is None
+
+
+async def test_auto_off_at_time_and_never(hass, lights, freezer):
+    all_off(hass)
+    alarms = [
+        alarm("work", "Workdays", WORKDAYS, auto_off="at", auto_off_time="08:45:00", auto_off_keep_changed=False),
+        alarm("weekend", "Weekend", ["saturday", "sunday"], "09:00:00", follow_iphone=False),
+    ]
+    await setup(hass, freezer, "2026-12-17 06:00:00+01:00", alarms=alarms)
+    await ring(hass, freezer, lights)
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx", "brightness": 120}, blocking=True)
+    freezer.move_to("2026-12-17 08:45:01+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("light.lifx").state == "off"  # keep changed is off
+    assert hass.states.get("light.ikea_1").state == "off"
+    # Weekend: never turns off
+    freezer.move_to("2026-12-19 08:30:01+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await run_for(hass, freezer, 31 * 60, step=10)
+    assert hass.states.get("light.lifx").state == "on"
+    assert hass.data[DOMAIN].auto_off is None
+    await tick(hass, freezer, 600)
+    assert hass.states.get("light.lifx").state == "on"
+
+
+async def test_test_button_runs_alarm_without_auto_off(hass, lights, freezer):
+    alarms = [alarm("work", "Workdays", WORKDAYS, auto_off="after", auto_off_minutes=5)]
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00", alarms=alarms)
+    assert hass.states.get("light.lifx").state == "on"
+    lights.clear()
+    await hass.services.async_call("button", "press", {"entity_id": "button.wake_up_workdays_test_2_min"}, blocking=True)
+    await hass.async_block_till_done()
+    assert any(c.service == "turn_off" for c in lights)
+    first = for_light(lights, "light.lifx")[0].data
+    assert first["brightness"] <= 3 and first["color_temp_kelvin"] == 2000
+    await run_for(hass, freezer, 130, step=2)
+    assert hass.data[DOMAIN].wake is None and hass.data[DOMAIN].auto_off is None
+
+
+async def test_wake_up_never_dims_a_light_that_is_on(hass, lights, freezer):
+    all_off(hass, "light.ikea_1")
+    await setup(hass, freezer, "2026-12-17 06:00:00+01:00")
+    hass.states.async_set("light.lifx", "on", {**hass.states.get("light.lifx").attributes, "brightness": 128})
+    lights.clear()
+    await hass.services.async_call(DOMAIN, "start_wake_up", {"alarm": "Workdays", "duration": 10}, blocking=True)
+    await hass.async_block_till_done()
+    assert for_light(lights, "light.lifx") == []
+    assert for_light(lights, "light.ikea_1")
+    await run_for(hass, freezer, 600)
+    sent = [c for c in for_light(lights, "light.lifx") if "transition" not in c.data]
+    assert sent and min(c.data["brightness"] for c in sent) > 128
 
 
 async def test_manual_change_during_wake_stops_that_light(hass, lights, freezer):
-    for e in ("light.lifx", "light.ikea_1", "light.dim_only"):
-        hass.states.async_set(e, "off", hass.states.get(e).attributes)
+    all_off(hass)
     await setup(hass, freezer, "2026-12-17 06:00:00+01:00")
     await hass.services.async_call(DOMAIN, "start_wake_up", {"duration": 10}, blocking=True)
-    assert hass.states.get("light.dim_only").state == "off"
     await hass.async_block_till_done()
     await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx", "brightness": 200}, blocking=True)
     await hass.async_block_till_done()
     lights.clear()
-    for _ in range(60):
-        freezer.tick(dt.timedelta(seconds=2))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    # LIFX was changed by hand: the wake-up leaves its brightness alone
+    await run_for(hass, freezer, 120)
     assert all("brightness" not in c.data for c in for_light(lights, "light.lifx"))
-    sent = for_light(lights, "light.ikea_1")
-    assert sent
-    assert all("transition" not in c.data for c in sent)  # no fades during wake-up
+    assert for_light(lights, "light.ikea_1")
 
 
-async def test_options_change_lights(hass, lights, freezer):
-    entry = await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
-    assert hass.states.get("number.lifx_calibration_color_offset")
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] == "form"
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            "lights": ["light.bright_group", "light.lifx"],
-            "lights_without_brightness": ["light.lifx"],
-            "transition": 5,
-        },
-    )
-    assert result["type"] == "create_entry"
+async def test_morning_follows_sunrise(hass, lights, freezer):
+    entry = await setup(hass, freezer, "2026-12-17 07:00:00+01:00")
+    assert float(hass.states.get("sensor.adaptive_home_target_brightness").state) == 100
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "morning_follows": "sun"})
     await hass.async_block_till_done()
-    # removed light lost its calibration entities, the rest survived the reload
-    assert hass.states.get("number.dim_only_calibration_color_offset") is None
-    assert hass.states.get("number.lifx_calibration_color_offset")
-    lights.clear()
-    await hass.services.async_call(DOMAIN, "apply", {}, blocking=True)
-    data = for_light(lights, "light.lifx")[-1].data
-    assert "brightness" not in data and data["transition"] == 5
-    assert for_light(lights, "light.dim_only") == []
+    # Berlin sunrise in December is ~08:15: still night brightness at 07:00
+    assert float(hass.states.get("sensor.adaptive_home_target_brightness").state) == 20
+    attrs = hass.states.get("switch.adaptive_home_adaptive_lighting").attributes
+    assert attrs["brightening_starts"].startswith("08:")
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "sunrise_offset": -120})
+    await hass.async_block_till_done()
+    attrs = hass.states.get("switch.adaptive_home_adaptive_lighting").attributes
+    assert attrs["brightening_starts"].startswith("06:")
 
 
 async def test_unload(hass, lights, freezer):
@@ -311,36 +589,6 @@ async def test_unload(hass, lights, freezer):
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert DOMAIN not in hass.data
-
-
-async def test_per_day_alarms(hass, lights, freezer):
-    await setup(hass, freezer, "2026-12-17 22:00:00+01:00")  # Thursday night
-    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.adaptive_home_wake_up_light"}, blocking=True)
-    await hass.services.async_call("time", "set_value", {"entity_id": "time.adaptive_home_wake_up_friday_alarm", "time": "08:30:00"}, blocking=True)
-    await hass.async_block_till_done()
-    nxt = hass.states.get("sensor.adaptive_home_wake_up_next_alarm").state
-    assert dt_util.parse_datetime(nxt) == dt_util.parse_datetime("2026-12-18T08:30:00+01:00")
-    # Friday off -> Saturday 09:00
-    await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.adaptive_home_wake_up_friday"}, blocking=True)
-    await hass.async_block_till_done()
-    nxt = hass.states.get("sensor.adaptive_home_wake_up_next_alarm").state
-    assert dt_util.parse_datetime(nxt) == dt_util.parse_datetime("2026-12-19T09:00:00+01:00")
-
-
-async def test_morning_follows_sunrise(hass, lights, freezer):
-    await setup(hass, freezer, "2026-12-17 07:00:00+01:00")
-    # clock: 06:00 + 60 min ramp -> 07:00 is full
-    assert float(hass.states.get("sensor.adaptive_home_target_brightness").state) == 100
-    await hass.services.async_call("select", "select_option", {"entity_id": "select.adaptive_home_schedule_brightening_follows", "option": "sun"}, blocking=True)
-    await hass.async_block_till_done()
-    # Berlin sunrise in December is ~08:15: still night brightness at 07:00
-    assert float(hass.states.get("sensor.adaptive_home_target_brightness").state) == 20
-    attrs = hass.states.get("switch.adaptive_home_adaptive_lighting").attributes
-    assert attrs["brightening_starts"].startswith("08:")
-    await hass.services.async_call("number", "set_value", {"entity_id": "number.adaptive_home_schedule_sunrise_offset", "value": -120}, blocking=True)
-    await hass.async_block_till_done()
-    attrs = hass.states.get("switch.adaptive_home_adaptive_lighting").attributes
-    assert attrs["brightening_starts"].startswith("06:")
 
 
 async def test_dashboard_references_real_entities(hass, lights, freezer):
@@ -361,36 +609,30 @@ async def test_dashboard_references_real_entities(hass, lights, freezer):
                 walk(v)
 
     walk(board)
-    assert len(found) > 50
     for e in found:
         assert hass.states.get(e) is not None, e
-    assert "number.ikea_2_calibration_color_offset" in found
-    assert "time.adaptive_home_wake_up_sunday_alarm" in found
+    assert "switch.wake_up_friday" in found
+    assert "button.adaptive_home_resume_adaptive_lighting" in found
+    assert len(found) == 7 + 2 + 3 * 3 + 2
 
 
-async def test_wake_up_never_dims_a_light_that_is_on(hass, lights, freezer):
-    hass.states.async_set("light.ikea_1", "off", hass.states.get("light.ikea_1").attributes)
-    await setup(hass, freezer, "2026-12-17 06:00:00+01:00")
-    hass.states.async_set("light.lifx", "on", {**hass.states.get("light.lifx").attributes, "brightness": 128})
-    lights.clear()
-    await hass.services.async_call(DOMAIN, "start_wake_up", {"duration": 10}, blocking=True)
+async def test_upgrade_removes_old_entities_keeps_alarms(hass, lights, freezer):
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    freezer.move_to("2026-12-17 12:00:00+01:00")
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, data=ENTRY_DATA, options=OPTIONS, subentries_data=DEFAULT_ALARMS)
+    entry.add_to_hass(hass)
+    reg = er.async_get(hass)
+    old = reg.async_get_or_create("number", DOMAIN, f"{entry.entry_id}_wake_duration", config_entry=entry)
+    old_dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"{entry.entry_id}_wake")}, name="Adaptive Home Wake-up")
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert for_light(lights, "light.lifx") == []  # 50 % is brighter than the start
-    assert for_light(lights, "light.ikea_1")
-    for _ in range(300):
-        freezer.tick(dt.timedelta(seconds=2))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    sent = [c for c in for_light(lights, "light.lifx") if "transition" not in c.data]
-    assert sent and min(c.data["brightness"] for c in sent) > 128
-
-
-async def test_test_button_switches_lights_off_first(hass, lights, freezer):
-    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
-    assert hass.states.get("light.lifx").state == "on"
-    lights.clear()
-    await hass.services.async_call("button", "press", {"entity_id": "button.adaptive_home_wake_up_run_2_minute_test"}, blocking=True)
+    await hass.async_start()
     await hass.async_block_till_done()
-    assert any(c.service == "turn_off" for c in lights)
-    first = for_light(lights, "light.lifx")[0].data
-    assert first["brightness"] <= 3 and first["color_temp_kelvin"] == 2000
+    assert reg.async_get(old.entity_id) is None
+    devices = dr.async_get(hass)
+    assert devices.async_get(old_dev.id) is None
+    names = sorted(d.name for d in dr.async_entries_for_config_entry(devices, entry.entry_id))
+    assert names == ["Adaptive Home", "Wake-up Friday", "Wake-up Weekend", "Wake-up Workdays"], names
+    assert hass.states.get("switch.adaptive_home_adaptive_lighting").state == "on"

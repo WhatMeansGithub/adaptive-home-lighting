@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .controller import S_IPHONE_ALARM
-from .entity import WAKE, RestoringEntity
+from .entity import RestoringEntity
 
 
 async def async_setup_entry(
@@ -22,7 +22,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the alarm entity."""
-    async_add_entities([IphoneAlarm(hass.data[DOMAIN], S_IPHONE_ALARM, "iPhone alarm", WAKE)])
+    async_add_entities([IphoneAlarm(hass.data[DOMAIN], S_IPHONE_ALARM, "iPhone alarm")])
 
 
 class IphoneAlarm(RestoringEntity, DateTimeEntity):

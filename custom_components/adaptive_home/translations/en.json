@@ -3,16 +3,12 @@
     "step": {
       "user": {
         "title": "Adaptive Home Lighting",
-        "description": "Pick the lights to adapt: single bulbs or light groups. Groups are split into their bulbs, so every bulb gets its own color offset and brightness scale. After setup, open the \"Adaptive Home\" dashboard in the sidebar: it has every setting with a short explanation.",
+        "description": "Pick the lights to adapt: single bulbs or light groups. After setup, use Configure for the schedule and settings, and Add wake-up alarm for alarms.",
         "data": {
           "lights": "Lights"
-        }
-      },
-      "wake_up": {
-        "title": "Wake-up light",
-        "description": "Which lights should brighten for the wake-up light? All lights are picked by default.",
-        "data": {
-          "wake_up_lights": "Wake-up lights"
+        },
+        "data_description": {
+          "lights": "Groups are split into their bulbs, so every bulb can be calibrated on its own."
         }
       }
     },
@@ -27,27 +23,307 @@
   "options": {
     "step": {
       "init": {
-        "title": "Adaptive Home options",
-        "description": "Schedules, wake-up alarms and calibration are on the \"Adaptive Home\" dashboard in the sidebar. Here: which lights take part, and how commands are sent.",
+        "title": "Adaptive Home settings",
+        "description": "Pick what to change. Wake-up alarms are added with \"Add wake-up alarm\" on the integration page.",
+        "menu_options": {
+          "schedule": "Brightness schedule",
+          "color_sleep": "Color and sleep mode",
+          "calibrate": "Calibrate bulbs",
+          "manual": "Manual changes and takeover",
+          "lights": "Lights",
+          "advanced": "Advanced"
+        }
+      },
+      "schedule": {
+        "title": "Brightness schedule",
+        "description": "Each day has two ramps: brightening in the morning, dimming in the evening. Each starts at a fixed time or at sunrise/sunset plus an offset.",
+        "sections": {
+          "morning": {
+            "name": "Morning",
+            "description": "From night to day brightness.",
+            "data": {
+              "morning_follows": "Starts at",
+              "brighten_start": "Fixed time",
+              "sunrise_offset": "Sunrise offset",
+              "brighten_duration": "Duration"
+            },
+            "data_description": {
+              "brighten_start": "Used when \"Starts at\" is a fixed time.",
+              "sunrise_offset": "Minutes; -30 = half an hour before sunrise.",
+              "brighten_duration": "How long the ramp takes."
+            }
+          },
+          "evening": {
+            "name": "Evening",
+            "description": "From day to night brightness.",
+            "data": {
+              "evening_follows": "Starts at",
+              "dim_start": "Fixed time",
+              "sunset_offset": "Sunset offset",
+              "dim_duration": "Duration"
+            },
+            "data_description": {
+              "dim_start": "Used when \"Starts at\" is a fixed time.",
+              "sunset_offset": "Minutes; +60 = an hour after sunset.",
+              "dim_duration": "How long the ramp takes."
+            }
+          },
+          "levels": {
+            "name": "Levels",
+            "data": {
+              "max_brightness": "Day brightness",
+              "min_brightness": "Night brightness",
+              "curve": "Curve"
+            },
+            "data_description": {
+              "curve": "Shape of the ramps. Slow start stays bright longer in the evening."
+            }
+          }
+        }
+      },
+      "color_sleep": {
+        "title": "Color and sleep mode",
+        "description": "Color temperature follows the sun: warmest from sunset to sunrise, coolest at midday.",
+        "sections": {
+          "color": {
+            "name": "Color temperature",
+            "data": {
+              "min_color_temp": "Warmest (night)",
+              "max_color_temp": "Coolest (midday)"
+            }
+          },
+          "sleep": {
+            "name": "Sleep mode",
+            "description": "Used on all lights while the Sleep mode switch is on.",
+            "data": {
+              "sleep_brightness": "Brightness",
+              "sleep_color_temp": "Color"
+            }
+          }
+        }
+      },
+      "calibrate": {
+        "title": "Calibrate bulbs",
+        "description": "All lights now show the reference color and brightness. Change a bulb's color offset (K, + = cooler, − = warmer) and brightness (%, below 100 = dimmer), then press Submit to see it on the lights. Tick \"Done\" and submit to save. Closing this dialog undoes the changes.",
+        "data": {
+          "finish": "Done, save calibration"
+        },
+        "sections": {
+          "reference": {
+            "name": "Reference",
+            "data": {
+              "reference_color": "Reference color",
+              "reference_brightness": "Reference brightness"
+            }
+          }
+        }
+      },
+      "manual": {
+        "title": "Manual changes and takeover",
+        "description": "What happens when you change a light yourself.",
+        "data": {
+          "take_over_control": "Take over when I change a light",
+          "take_over_mode": "What stops adapting",
+          "adapt_on_turn_on": "When a light is switched on with its own brightness or color",
+          "detect_non_ha_changes": "Also notice changes made outside Home Assistant",
+          "manual_control_reset": "Resume automatically after",
+          "reset_manual_on_sleep_change": "Resume all lights when sleep mode changes",
+          "only_adapt_on_turn_on": "Only adapt when a light is switched on"
+        },
+        "data_description": {
+          "take_over_control": "When you change a light yourself (app, switch, scene), only that bulb stops adapting, even if you changed it through a group. Off: the next update puts it back.",
+          "take_over_mode": "Only what you changed (brightness or color), or both.",
+          "adapt_on_turn_on": "For example by a scene or an automation.",
+          "detect_non_ha_changes": "For example in the LIFX or IKEA app or with a Zigbee remote that isn't linked to HA. Turn off if lights stop adapting on their own.",
+          "manual_control_reset": "Minutes. 0 = only when the light is switched off or you press Resume adaptive lighting.",
+          "only_adapt_on_turn_on": "Lights get the right values when switched on, but don't change while they stay on."
+        }
+      },
+      "lights": {
+        "title": "Lights",
+        "description": "Which lights take part, and how.",
         "data": {
           "lights": "Lights to adapt",
-          "wake_up_lights": "Wake-up lights",
-          "lights_without_brightness": "Lights that keep their own brightness (color still adapts)",
-          "lights_without_color": "Lights that keep their own color (brightness still adapts)",
-          "alarm_sensor": "Alarm sensor (optional, any timestamp sensor or input_datetime)",
-          "separate_turn_on_commands": "Send brightness and color as separate commands (recommended for IKEA bulbs)",
+          "lights_without_brightness": "Keep their own brightness",
+          "lights_without_color": "Keep their own color",
+          "lights_without_fade": "Lights that flash when fading"
+        },
+        "data_description": {
+          "lights": "Single bulbs or groups.",
+          "lights_without_brightness": "Color still adapts.",
+          "lights_without_color": "Brightness still adapts.",
+          "lights_without_fade": "They get small instant steps instead of fades. Helps with some Lidl/Tuya bulbs."
+        }
+      },
+      "advanced": {
+        "title": "Advanced",
+        "description": "Timing and how commands are sent.",
+        "data": {
           "transition": "Fade time of each update",
           "interval": "Update every",
           "initial_transition": "Fade time when a light is switched on",
-          "manual_control_reset": "Resume adapting manually changed lights after (0 = when turned off)",
-          "adapt_on_turn_on": "When a light is switched on with its own brightness or color",
+          "separate_turn_on_commands": "Send brightness and color separately",
           "turn_off_sleep_mode": "Wake-up turns sleep mode off",
-          "lights_without_fade": "Lights that flash or jump when fading (they get instant small changes instead)"
+          "alarm_sensor": "Alarm sensor"
+        },
+        "data_description": {
+          "transition": "Seconds.",
+          "interval": "Seconds.",
+          "initial_transition": "Seconds.",
+          "separate_turn_on_commands": "Recommended for IKEA bulbs that ignore one of the two.",
+          "alarm_sensor": "Optional: any timestamp sensor or input_datetime with the next alarm, instead of the iOS Shortcut."
         }
       }
     },
     "error": {
       "no_lights": "Pick at least one light."
+    },
+    "abort": {
+      "not_loaded": "Adaptive Home isn't running. Reload it and try again."
+    }
+  },
+  "config_subentries": {
+    "wake_up_alarm": {
+      "initiate_flow": {
+        "user": "Add wake-up alarm"
+      },
+      "entry_type": "Wake-up alarm",
+      "step": {
+        "user": {
+          "title": "Wake-up alarm",
+          "description": "The lights slowly brighten before the alarm time, like a sunrise.",
+          "data": {
+            "name": "Name",
+            "time": "Alarm time",
+            "days": "Days",
+            "lights": "Lights",
+            "follow_iphone": "Follow iPhone alarm"
+          },
+          "data_description": {
+            "name": "For example Workdays, Friday or Weekend.",
+            "time": "The lights reach full brightness at this time.",
+            "days": "Days this alarm rings on.",
+            "lights": "Lights that wake you up. Groups are split into their bulbs.",
+            "follow_iphone": "If the iPhone alarm (sent by the iOS Shortcut) is set for one of these days, use it instead of the time above."
+          },
+          "sections": {
+            "presence_section": {
+              "name": "Only when someone is home",
+              "description": "Like an automation condition: the alarm only rings if one of these is home or in the zone. Leave empty to always ring.",
+              "data": {
+                "presence": "People, trackers or zones",
+                "presence_zone": "Zone"
+              },
+              "data_description": {
+                "presence": "A person or device tracker counts when it's in the zone below; a zone counts when anyone is in it; a binary sensor or input boolean counts when it's on.",
+                "presence_zone": "Where people and trackers have to be. Usually Home."
+              }
+            },
+            "auto_off_section": {
+              "name": "Turn the lights off again",
+              "description": "Optional. For example on workdays: off at 8:45 after you've left. Leave on Never for days you're at home.",
+              "data": {
+                "auto_off": "Turn off",
+                "auto_off_minutes": "Minutes after the alarm",
+                "auto_off_time": "Time",
+                "auto_off_keep_changed": "Keep lights on that I changed"
+              },
+              "data_description": {
+                "auto_off": "Never, a number of minutes after the alarm, or at a fixed time.",
+                "auto_off_minutes": "Used with \"After some minutes\".",
+                "auto_off_time": "Used with \"At a fixed time\".",
+                "auto_off_keep_changed": "Lights you changed by hand or with a scene after the wake-up stay on."
+              }
+            },
+            "ramp": {
+              "name": "Sunrise ramp",
+              "description": "How the lights fade in.",
+              "data": {
+                "duration": "Duration",
+                "start_brightness": "Start brightness",
+                "end_brightness": "End brightness",
+                "start_color_temp": "Start color",
+                "end_color_temp": "End color"
+              },
+              "data_description": {
+                "duration": "The fade starts this long before the alarm time.",
+                "start_color_temp": "Warm, like a sunrise."
+              }
+            }
+          }
+        },
+        "reconfigure": {
+          "title": "Wake-up alarm",
+          "description": "The lights slowly brighten before the alarm time, like a sunrise.",
+          "data": {
+            "name": "Name",
+            "time": "Alarm time",
+            "days": "Days",
+            "lights": "Lights",
+            "follow_iphone": "Follow iPhone alarm"
+          },
+          "data_description": {
+            "name": "For example Workdays, Friday or Weekend.",
+            "time": "The lights reach full brightness at this time.",
+            "days": "Days this alarm rings on.",
+            "lights": "Lights that wake you up. Groups are split into their bulbs.",
+            "follow_iphone": "If the iPhone alarm (sent by the iOS Shortcut) is set for one of these days, use it instead of the time above."
+          },
+          "sections": {
+            "presence_section": {
+              "name": "Only when someone is home",
+              "description": "Like an automation condition: the alarm only rings if one of these is home or in the zone. Leave empty to always ring.",
+              "data": {
+                "presence": "People, trackers or zones",
+                "presence_zone": "Zone"
+              },
+              "data_description": {
+                "presence": "A person or device tracker counts when it's in the zone below; a zone counts when anyone is in it; a binary sensor or input boolean counts when it's on.",
+                "presence_zone": "Where people and trackers have to be. Usually Home."
+              }
+            },
+            "auto_off_section": {
+              "name": "Turn the lights off again",
+              "description": "Optional. For example on workdays: off at 8:45 after you've left. Leave on Never for days you're at home.",
+              "data": {
+                "auto_off": "Turn off",
+                "auto_off_minutes": "Minutes after the alarm",
+                "auto_off_time": "Time",
+                "auto_off_keep_changed": "Keep lights on that I changed"
+              },
+              "data_description": {
+                "auto_off": "Never, a number of minutes after the alarm, or at a fixed time.",
+                "auto_off_minutes": "Used with \"After some minutes\".",
+                "auto_off_time": "Used with \"At a fixed time\".",
+                "auto_off_keep_changed": "Lights you changed by hand or with a scene after the wake-up stay on."
+              }
+            },
+            "ramp": {
+              "name": "Sunrise ramp",
+              "description": "How the lights fade in.",
+              "data": {
+                "duration": "Duration",
+                "start_brightness": "Start brightness",
+                "end_brightness": "End brightness",
+                "start_color_temp": "Start color",
+                "end_color_temp": "End color"
+              },
+              "data_description": {
+                "duration": "The fade starts this long before the alarm time.",
+                "start_color_temp": "Warm, like a sunrise."
+              }
+            }
+          }
+        }
+      },
+      "error": {
+        "no_name": "Give the alarm a name.",
+        "no_days": "Pick at least one day (or turn on Follow iPhone alarm).",
+        "no_lights": "Pick at least one light."
+      },
+      "abort": {
+        "reconfigure_successful": "Alarm saved."
+      }
     }
   },
   "selector": {
@@ -55,6 +331,51 @@
       "options": {
         "always": "Adapt it anyway",
         "bare_only": "Leave it as it was set (e.g. scenes)"
+      }
+    },
+    "take_over_mode": {
+      "options": {
+        "pause_changed": "Only what I changed",
+        "pause_all": "Brightness and color"
+      }
+    },
+    "morning_follows": {
+      "options": {
+        "clock": "Fixed time",
+        "sun": "Sunrise (+ offset)"
+      }
+    },
+    "evening_follows": {
+      "options": {
+        "clock": "Fixed time",
+        "sun": "Sunset (+ offset)"
+      }
+    },
+    "curve": {
+      "options": {
+        "linear": "Linear",
+        "smooth": "Smooth",
+        "slow_start": "Slow start (stays bright longer)",
+        "fast_start": "Fast start",
+        "late": "Late (most change at the end)"
+      }
+    },
+    "weekday": {
+      "options": {
+        "monday": "Monday",
+        "tuesday": "Tuesday",
+        "wednesday": "Wednesday",
+        "thursday": "Thursday",
+        "friday": "Friday",
+        "saturday": "Saturday",
+        "sunday": "Sunday"
+      }
+    },
+    "auto_off": {
+      "options": {
+        "never": "Never",
+        "after": "After some minutes",
+        "at": "At a fixed time"
       }
     }
   },
@@ -72,13 +393,13 @@
           "description": "Fade time in seconds."
         },
         "reset_manual_control": {
-          "name": "Reset manual control",
+          "name": "Resume adapting",
           "description": "Also take back lights that were changed by hand."
         }
       }
     },
     "reset_manual_control": {
-      "name": "Reset manual control",
+      "name": "Resume adaptive lighting",
       "description": "Let lights that were changed by hand follow the schedule again.",
       "fields": {
         "entity_id": {
@@ -87,19 +408,37 @@
         }
       }
     },
+    "set_manual_control": {
+      "name": "Set manual control",
+      "description": "Mark lights as changed by hand (they stop adapting), or hand them back.",
+      "fields": {
+        "entity_id": {
+          "name": "Lights",
+          "description": "Lights or groups."
+        },
+        "manual_control": {
+          "name": "Manual control",
+          "description": "On: stop adapting. Off: adapt again."
+        }
+      }
+    },
     "start_wake_up": {
       "name": "Start wake-up",
-      "description": "Start a wake-up ramp now.",
+      "description": "Start a wake-up alarm's sunrise now.",
       "fields": {
+        "alarm": {
+          "name": "Alarm",
+          "description": "Name of the alarm (default: the first one)."
+        },
         "duration": {
           "name": "Duration",
-          "description": "Minutes (default: the wake-up duration setting)."
+          "description": "Minutes (default: the alarm's own duration)."
         }
       }
     },
     "stop_wake_up": {
       "name": "Stop wake-up",
-      "description": "Stop a running wake-up ramp."
+      "description": "Stop a running wake-up."
     },
     "set_iphone_alarm": {
       "name": "Set iPhone alarm",
@@ -108,31 +447,6 @@
         "alarm": {
           "name": "Alarm",
           "description": "Date and time of the next alarm, or just a time."
-        }
-      }
-    }
-  },
-  "entity": {
-    "select": {
-      "morning_follows": {
-        "state": {
-          "clock": "Fixed time",
-          "sun": "Sunrise (+ offset)"
-        }
-      },
-      "evening_follows": {
-        "state": {
-          "clock": "Fixed time",
-          "sun": "Sunset (+ offset)"
-        }
-      },
-      "curve": {
-        "state": {
-          "linear": "Linear",
-          "smooth": "Smooth",
-          "slow_start": "Slow start (stays bright longer)",
-          "fast_start": "Fast start",
-          "late": "Late (most change at the end)"
         }
       }
     }

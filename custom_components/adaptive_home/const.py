@@ -5,7 +5,7 @@ from __future__ import annotations
 DOMAIN = "adaptive_home"
 NAME = "Adaptive Home"
 
-PLATFORMS = ["switch", "number", "time", "select", "sensor", "button", "datetime"]
+PLATFORMS = ["switch", "sensor", "button", "datetime"]
 
 # --- YAML keys -------------------------------------------------------------
 CONF_LIGHTS = "lights"
@@ -32,6 +32,8 @@ CONF_INITIAL_TRANSITION = "initial_transition"
 CONF_SEPARATE_COMMANDS = "separate_turn_on_commands"
 CONF_MANUAL_RESET = "manual_control_reset"
 CONF_ADAPT_ON_TURN_ON = "adapt_on_turn_on"
+CONF_ONLY_ON_TURN_ON = "only_adapt_on_turn_on"
+DEFAULT_ADAPT_ON_TURN_ON = "bare_only"
 
 CONF_WAKE_UP = "wake_up"
 CONF_WAKE_UP_LIGHT = "wake_up"  # per-light flag in the lights list
@@ -84,11 +86,38 @@ CONF_NO_COLOR = "lights_without_color"
 CONF_WAKE_LIGHTS = "wake_up_lights"
 CONF_NO_FADE = "lights_without_fade"
 
+# Manual-change handling (like Adaptive Lighting's take_over_control)
+CONF_TAKE_OVER = "take_over_control"
+CONF_TAKE_OVER_MODE = "take_over_mode"  # pause_changed | pause_all
+CONF_DETECT_NON_HA = "detect_non_ha_changes"
+CONF_RESET_ON_SLEEP = "reset_manual_on_sleep_change"
+TAKE_OVER_MODES = ["pause_changed", "pause_all"]
+
+# Wake-up alarms (config subentries)
+SUBENTRY_ALARM = "wake_up_alarm"
+CONF_ALARMS = "alarms"
+CONF_ALARM_NAME = "name"
+CONF_ALARM_DAYS = "days"
+CONF_ALARM_TIME = "time"
+CONF_ALARM_LIGHTS = "lights"
+CONF_ALARM_FOLLOW_IPHONE = "follow_iphone"
+CONF_CALIBRATION = "calibration"
+CONF_ALARM_PRESENCE = "presence"
+CONF_ALARM_PRESENCE_ZONE = "presence_zone"
+CONF_AUTO_OFF = "auto_off"  # never | after | at
+CONF_AUTO_OFF_MINUTES = "auto_off_minutes"
+CONF_AUTO_OFF_TIME = "auto_off_time"
+CONF_AUTO_OFF_KEEP_CHANGED = "auto_off_keep_changed"
+AUTO_OFF_MODES = ["never", "after", "at"]
+DEFAULT_AUTO_OFF_MINUTES = 60
+DEFAULT_AUTO_OFF_TIME = "08:45:00"
+
 # --- Services --------------------------------------------------------------
 SERVICE_APPLY = "apply"
 SERVICE_RESET_MANUAL = "reset_manual_control"
 SERVICE_START_WAKE_UP = "start_wake_up"
 SERVICE_STOP_WAKE_UP = "stop_wake_up"
 SERVICE_SET_ALARM = "set_iphone_alarm"
+SERVICE_SET_MANUAL = "set_manual_control"
 
 SIGNAL_UPDATE = f"{DOMAIN}_update"

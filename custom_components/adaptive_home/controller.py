@@ -26,7 +26,6 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     EVENT_CALL_SERVICE,
     EVENT_HOMEASSISTANT_STARTED,
-    EVENT_STATE_CHANGED,
     STATE_OFF,
     STATE_ON,
 )
@@ -65,10 +64,14 @@ from .const import (
     CONF_TRANSITION,
     CONF_WAKE_ALARM_SENSOR,
     CONF_WAKE_ENDS_SLEEP,
-    CONF_WAKE_STEP,
     CONF_WAKE_UP,
     CONF_NO_FADE,
-    CONF_WAKE_LIGHTS,
+    CONF_ALARMS,
+    CONF_DETECT_NON_HA,
+    CONF_ONLY_ON_TURN_ON,
+    CONF_RESET_ON_SLEEP,
+    CONF_TAKE_OVER,
+    CONF_TAKE_OVER_MODE,
     SIGNAL_UPDATE,
 )
 
@@ -115,22 +118,12 @@ S_SLEEP_COLOR_TEMP = "sleep_color_temp"
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
-def wake_day_on_key(day: str) -> str:
-    """Setting key: wake-up enabled on this weekday."""
-    return f"wake_day_on_{day}"
-
-
-def wake_day_time_key(day: str) -> str:
-    """Setting key: wake-up (alarm) time on this weekday."""
-    return f"wake_day_time_{day}"
+def alarm_on_key(alarm_id: str) -> str:
+    """Setting key: this wake-up alarm is switched on."""
+    return f"alarm_on:{alarm_id}"
 
 
 S_IPHONE_ALARM = "iphone_alarm"
-S_WAKE_DURATION = "wake_duration"
-S_WAKE_START_BRIGHTNESS = "wake_start_brightness"
-S_WAKE_END_BRIGHTNESS = "wake_end_brightness"
-S_WAKE_START_COLOR_TEMP = "wake_start_color_temp"
-S_WAKE_END_COLOR_TEMP = "wake_end_color_temp"
 S_MORNING_MODE = "morning_follows"
 S_EVENING_MODE = "evening_follows"
 S_SUNRISE_OFFSET = "sunrise_offset"
@@ -163,17 +156,12 @@ APPLY_NOW = {
     S_CAL_COLOR_TEMP,
     S_CAL_BRIGHTNESS,
 }
-WAKE_SETTINGS = {
-    S_WAKE_ENABLED,
-    S_IPHONE_ALARM,
-    S_WAKE_DURATION,
-    *(wake_day_on_key(d) for d in WEEKDAYS),
-    *(wake_day_time_key(d) for d in WEEKDAYS),
-}
+WAKE_SETTINGS = {S_WAKE_ENABLED, S_IPHONE_ALARM}
 
 QUICK_TRANSITION = 2  # seconds, for setting changes made on the dashboard
 WAKE_TICK = 2  # seconds between wake-up ramp checks
 KELVIN_STEP = 25  # wake-up colour changes in steps of this many Kelvin
+SCENE_WINDOW = 8  # seconds after a scene during which light changes belong to it
 
 
 def offset_key(entity_id: str) -> str:
@@ -196,18 +184,59 @@ class LightOptions:
 
 
 @dataclass
+class WakeAlarm:
+    """One wake-up alarm, as added under "Add wake-up alarm"."""
+
+    alarm_id: str
+    name: str
+    days: list[str]
+    time: dt.time
+    lights: list[str]
+    duration: float = 30
+    start_brightness: float = 1
+    end_brightness: float = 100
+    start_color_temp: int = 2000
+    end_color_temp: int = 4000
+    follow_iphone: bool = True
+    # Only ring when one of these is home / in the zone (empty = always).
+    presence: list[str] = field(default_factory=list)
+    presence_zone: str = "zone.home"
+    # Turn the lights off again: "never", "after" (minutes after the alarm
+    # time) or "at" (a fixed time of day).
+    auto_off: str = "never"
+    auto_off_minutes: float = 60
+    auto_off_time: dt.time = dt.time(8, 45)
+    # Leave lights that were changed by hand (or by a scene) after wake-up on.
+    auto_off_keep_changed: bool = True
+
+
+@dataclass
+class AutoOff:
+    """Lights to switch off after a wake-up."""
+
+    alarm: WakeAlarm
+    lights: set[str]
+    when: dt.datetime
+    touched: set[str] = field(default_factory=set)
+    unsub: CALLBACK_TYPE | None = None
+
+
+@dataclass
 class WakeRun:
     """A wake-up ramp in progress."""
 
     start: dt.datetime
     end: dt.datetime
     lights: set[str]
+    alarm: WakeAlarm
     unsub: CALLBACK_TYPE | None = None
     sent_on: set[str] = field(default_factory=set)
     # Brightness (0-255) of lights that were already on: they join the ramp
     # only once it gets brighter than this, so wake-up never dims a light.
     floor: dict[str, int] = field(default_factory=dict)
     last: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Real alarms (not the test button) may switch the lights off later.
+    scheduled: bool = False
 
 
 class AdaptiveHomeController:
@@ -223,7 +252,12 @@ class AdaptiveHomeController:
         self.add_number_entities: Callable[[list[Any]], None] | None = None
         self.started_callbacks: list[Callable[[], Any]] = []
         self.wake_conf: dict[str, Any] = conf.get(CONF_WAKE_UP) or {}
-        self.wake_entries: list[str] = list(conf.get(CONF_WAKE_LIGHTS) or [])
+        self.alarms: dict[str, WakeAlarm] = {
+            alarm.alarm_id: alarm for alarm in conf.get(CONF_ALARMS) or []
+        }
+        self.next_alarms: dict[str, tuple[dt.datetime, str]] = {}
+        # Alarms skipped because nobody was home: don't re-plan the same ring.
+        self._skipped: dict[str, dt.datetime] = {}
         self._no_fade_entries: list[str] = list(conf.get(CONF_NO_FADE) or [])
         self.light_options: dict[str, LightOptions] = {}
         self.settings: dict[str, Any] = {}
@@ -239,12 +273,15 @@ class AdaptiveHomeController:
         self.manual: dict[str, set[str]] = {}
         self._manual_since: dict[str, dt.datetime] = {}
         self._last_sent: dict[str, dict[str, Any]] = {}
+        self._busy_until: dict[str, dt.datetime] = {}
+        self._scene_until: dt.datetime | None = None
         self._own_contexts: deque[str] = deque(maxlen=500)
         # Lights that got a turn_on with explicit attributes while off.
         self._turn_on_with_attrs: dict[str, dt.datetime] = {}
         self.wake: WakeRun | None = None
         self.next_wake: dt.datetime | None = None
         self._wake_unsub: CALLBACK_TYPE | None = None
+        self.auto_off: AutoOff | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
         self._state_unsub: CALLBACK_TYPE | None = None
         self._started = False
@@ -300,6 +337,7 @@ class AdaptiveHomeController:
             self._wake_unsub()
         if self.wake and self.wake.unsub:
             self.wake.unsub()
+        self._cancel_auto_off()
 
     def _track_light_states(self) -> None:
         """(Re)subscribe to state changes of all managed lights."""
@@ -332,7 +370,9 @@ class AdaptiveHomeController:
         if key == S_ENABLED and value:
             # Turning the master back on starts fresh.
             self.reset_manual()
-        if key in WAKE_SETTINGS or key.startswith("wake_"):
+        if key == S_SLEEP and self.conf.get(CONF_RESET_ON_SLEEP, True):
+            self.reset_manual()
+        if key in WAKE_SETTINGS or key.startswith("alarm_on:"):
             self.schedule_wake_up()
             return
         if "|" in key:
@@ -393,16 +433,20 @@ class AdaptiveHomeController:
             float(self.settings.get(scale_key(entity_id), 100) or 100),
         )
 
-    def _wake_lights(self) -> list[str]:
-        """Individual lights picked for wake-up (groups expanded)."""
+    def _alarm_lights(self, alarm: WakeAlarm) -> list[str]:
+        """Individual lights of one alarm (groups expanded)."""
         lights: list[str] = []
-        for eid in self.wake_entries:
+        for eid in alarm.lights:
             lights.extend(self._expand(eid))
         return list(dict.fromkeys(lights))
 
-    # ------------------------------------------------------------------
-    # Targets
-    # ------------------------------------------------------------------
+    def _wake_lights(self) -> list[str]:
+        """Every light used by any alarm."""
+        lights: list[str] = []
+        for alarm in self.alarms.values():
+            lights.extend(self._alarm_lights(alarm))
+        return list(dict.fromkeys(lights))
+
     def _sun_time(self, event: str, offset_key_: str, now: dt.datetime) -> dt.time | None:
         """Today's local sunrise/sunset time of day, with its offset."""
         when = get_astral_event_date(self.hass, event, dt_util.as_local(now).date())
@@ -537,12 +581,17 @@ class AdaptiveHomeController:
         transition: float | None,
         *,
         allow_empty: bool = False,
+        respect_manual: bool = False,
     ) -> None:
         """Send one light.turn_on (or two, if configured)."""
         if not data and not allow_empty:
             return
         if entity_id in self.no_fade:
             transition = None
+        # Ignore the light's own state reports while it is still fading.
+        self._busy_until[entity_id] = dt_util.utcnow() + dt.timedelta(
+            seconds=(transition or 0) + 5
+        )
         chunks = (
             [{k: v} for k, v in data.items()]
             if self.conf[CONF_SEPARATE_COMMANDS] and len(data) > 1
@@ -552,6 +601,17 @@ class AdaptiveHomeController:
             # Switching on: send both at once so the light starts at the right colour.
             chunks = [data]
         for chunk in chunks:
+            if respect_manual:
+                # Someone may have taken the light over while we were busy.
+                manual = self.manual.get(entity_id, set())
+                chunk = {
+                    k: v
+                    for k, v in chunk.items()
+                    if not (k == ATTR_BRIGHTNESS and "brightness" in manual)
+                    and not (k == ATTR_COLOR_TEMP_KELVIN and "color" in manual)
+                }
+                if not chunk:
+                    continue
             payload = {ATTR_ENTITY_ID: entity_id, **chunk}
             if transition is not None:
                 payload[ATTR_TRANSITION] = transition
@@ -609,17 +669,25 @@ class AdaptiveHomeController:
             if not force and self._last_sent.get(eid) == data:
                 continue
             self._last_sent[eid] = data
-            await self._send(eid, data, transition)
+            await self._send(
+                eid, data, transition, respect_manual=reason != "calibration"
+            )
         self.notify()
 
     async def _on_interval(self, now: dt.datetime) -> None:
         self._expire_manual(now)
+        if self.conf.get(CONF_ONLY_ON_TURN_ON) and not self.settings.get(S_CALIBRATION):
+            return
         await self.async_apply()
 
     # ------------------------------------------------------------------
     # Manual control
     # ------------------------------------------------------------------
     def _referenced_lights(self, service_data: dict[str, Any]) -> set[str]:
+        """Lights targeted by a service call (entity, area, device, groups)."""
+        return self._referenced_entities(service_data, "light.")
+
+    def _referenced_entities(self, service_data: dict[str, Any], prefix: str) -> set[str]:
         """Lights targeted by a service call (entity, area, device, groups)."""
         found: set[str] = set()
 
@@ -631,7 +699,7 @@ class AdaptiveHomeController:
             return list(value)
 
         for eid in as_list(service_data.get(ATTR_ENTITY_ID)):
-            found.update(self._expand(eid))
+            found.update(self._expand(eid) if prefix == "light." else [eid])
         areas = as_list(service_data.get("area_id"))
         devices = as_list(service_data.get("device_id"))
         if areas or devices:
@@ -645,17 +713,21 @@ class AdaptiveHomeController:
             for device in devices:
                 for entry in er.async_entries_for_device(ent_reg, device):
                     found.add(entry.entity_id)
-        return {eid for eid in found if eid.startswith("light.")}
+        return {eid for eid in found if eid.startswith(prefix)}
 
     @callback
     def _on_call_service(self, event: Event) -> None:
-        if event.data.get("domain") != "light":
-            return
-        if self._is_own(event.context):
+        domain = event.data.get("domain")
+        if domain not in ("light", "scene") or self._is_own(event.context):
             return
         service = event.data.get("service")
         data = event.data.get("service_data") or {}
+        if domain == "scene":
+            self._on_scene(service, data)
+            return
         lights = self._referenced_lights(data)
+        if service == "turn_on" and set(data) & (BRIGHTNESS_KEYS | COLOR_KEYS):
+            self._touch(lights)
         managed = set(self.managed_lights())
         wake = self.wake.lights if self.wake else set()
         relevant = lights & (managed | wake)
@@ -686,12 +758,103 @@ class AdaptiveHomeController:
             if changed:
                 self._mark_manual(eid, changed)
 
-    def _mark_manual(self, entity_id: str, what: set[str]) -> None:
+    def _on_scene(self, service: str | None, data: dict[str, Any]) -> None:
+        """A scene is being applied: let it win, on the first try.
+
+        Lights a Home Assistant scene lists are taken over right away, before
+        the scene's own commands run, so an update that is already on its way
+        can't undo the scene. For scenes HA can't look into (Hue, Zigbee2MQTT
+        groups), every adapted light that changes in the next seconds is
+        taken over too.
+        """
+        if service not in ("turn_on", "apply", "create"):
+            return
+        if service == "create":
+            return
+        lights: set[str] = set()
+        if service == "apply":
+            lights.update(str(k) for k in (data.get("entities") or {}))
+        else:
+            for scene_id in self._referenced_entities(data, "scene."):
+                state = self.hass.states.get(scene_id)
+                members = state.attributes.get(ATTR_ENTITY_ID) if state else None
+                if isinstance(members, list | tuple):
+                    lights.update(m for m in members if isinstance(m, str))
+        expanded: set[str] = set()
+        for eid in lights:
+            if eid.startswith("light."):
+                expanded.update(self._expand(eid))
+        now = dt_util.utcnow()
+        self._scene_until = now + dt.timedelta(seconds=SCENE_WINDOW)
+        managed = set(self.managed_lights())
+        for eid in expanded & managed:
+            state = self.hass.states.get(eid)
+            if state is not None and state.state == STATE_ON:
+                self._mark_manual(eid, {"brightness", "color"}, from_scene=True)
+            else:
+                self._turn_on_with_attrs[eid] = now
+        if self.wake:
+            self.wake.lights.difference_update(expanded)
+        self._touch(expanded)
+
+    def _in_scene_window(self) -> bool:
+        return self._scene_until is not None and dt_util.utcnow() < self._scene_until
+
+    def _mark_manual(
+        self, entity_id: str, what: set[str], *, from_scene: bool = False
+    ) -> None:
+        """A light was changed by hand: stop adapting what changed (or all)."""
+        self._touch({entity_id})
+        if not self.conf.get(CONF_TAKE_OVER, True):
+            # Take-over off: the next update simply puts it back.
+            self._last_sent.pop(entity_id, None)
+            return
+        if from_scene or self.conf.get(CONF_TAKE_OVER_MODE) == "pause_all":
+            what = {"brightness", "color"}
+        self._set_manual(entity_id, what)
+
+    def _set_manual(self, entity_id: str, what: set[str]) -> None:
         self.manual.setdefault(entity_id, set()).update(what)
         self._manual_since[entity_id] = dt_util.utcnow()
         self._last_sent.pop(entity_id, None)
         _LOGGER.debug("Manual control on %s: %s", entity_id, what)
         self.notify()
+
+    def _detect_outside_change(self, entity_id: str, new: Any) -> None:
+        """Changes from an app or remote (not through HA) count as manual too."""
+        if not self.conf.get(CONF_DETECT_NON_HA):
+            return
+        if self.wake and entity_id in self.wake.lights:
+            return
+        if entity_id not in self.managed_lights():
+            return
+        busy = self._busy_until.get(entity_id)
+        if busy is not None and dt_util.utcnow() < busy:
+            return
+        sent = self._last_sent.get(entity_id)
+        if not sent:
+            return
+        changed: set[str] = set()
+        bri = new.attributes.get(ATTR_BRIGHTNESS)
+        if ATTR_BRIGHTNESS in sent and bri is not None and abs(bri - sent[ATTR_BRIGHTNESS]) > 10:
+            changed.add("brightness")
+        kelvin = new.attributes.get(ATTR_COLOR_TEMP_KELVIN)
+        if ATTR_COLOR_TEMP_KELVIN in sent:
+            if new.attributes.get("color_mode") not in (None, "color_temp"):
+                changed.add("color")
+            elif kelvin is not None and abs(kelvin - sent[ATTR_COLOR_TEMP_KELVIN]) > 150:
+                changed.add("color")
+        if changed:
+            _LOGGER.debug("%s changed outside Home Assistant: %s", entity_id, changed)
+            self._mark_manual(entity_id, changed)
+
+    def set_manual_control(self, lights: set[str], manual: bool) -> None:
+        """Mark lights as manually controlled (or hand them back)."""
+        if manual:
+            for eid in lights:
+                self._set_manual(eid, {"brightness", "color"})
+        else:
+            self.reset_manual(lights)
 
     def _expire_manual(self, now: dt.datetime) -> None:
         minutes = self.conf[CONF_MANUAL_RESET]
@@ -724,9 +887,20 @@ class AdaptiveHomeController:
                 self.wake.lights.discard(eid)
             return
         turned_on = new.state == STATE_ON and (old is None or old.state != STATE_ON)
-        if not turned_on or self._is_own(new.context):
+        if self._is_own(new.context):
+            return
+        if not turned_on:
+            if old is not None and old.state == STATE_ON and new.state == STATE_ON:
+                if self._in_scene_window() and eid in self.managed_lights():
+                    self._mark_manual(eid, {"brightness", "color"}, from_scene=True)
+                    return
+                self._detect_outside_change(eid, new)
             return
         if eid in (self.wake.lights if self.wake else set()):
+            return
+        if self._in_scene_window() and self.conf[CONF_ADAPT_ON_TURN_ON] == "bare_only":
+            self._turn_on_with_attrs.pop(eid, None)
+            self._mark_manual(eid, {"brightness", "color"}, from_scene=True)
             return
         with_attrs = self._turn_on_with_attrs.pop(eid, None)
         if (
@@ -744,76 +918,86 @@ class AdaptiveHomeController:
     # ------------------------------------------------------------------
     # Wake-up
     # ------------------------------------------------------------------
-    def _alarm_from_iphone(self, now: dt.datetime) -> dt.datetime | None:
-        """The alarm an iOS Shortcut reported, if it is still ahead (max 24 h)."""
+    def _external_alarm(self, now: dt.datetime) -> tuple[dt.datetime, str] | None:
+        """The phone's alarm (iOS Shortcut) or the alarm sensor, if ahead (max 24 h)."""
         value = self.settings.get(S_IPHONE_ALARM)
-        if not isinstance(value, dt.datetime):
-            return None
-        if value <= now or value - now > dt.timedelta(hours=24):
-            return None
-        return value
-
-    def _alarm_from_sensor(self, now: dt.datetime) -> dt.datetime | None:
+        if isinstance(value, dt.datetime) and now < value <= now + dt.timedelta(hours=24):
+            return value, "iphone"
         sensor = self.wake_conf.get(CONF_WAKE_ALARM_SENSOR)
-        if not sensor:
-            return None
-        state = self.hass.states.get(sensor)
+        state = self.hass.states.get(sensor) if sensor else None
         if state is None:
             return None
-        value: dt.datetime | None = None
-        if state.attributes.get("timestamp") is not None:
-            # input_datetime helpers
-            value = dt_util.utc_from_timestamp(float(state.attributes["timestamp"]))
-            if not state.attributes.get("has_date", True):
-                value = None
-        if value is None:
-            value = dt_util.parse_datetime(state.state)
-        if value is None:
+        found: dt.datetime | None = None
+        if state.attributes.get("timestamp") is not None and state.attributes.get(
+            "has_date", True
+        ):
+            found = dt_util.utc_from_timestamp(float(state.attributes["timestamp"]))
+        if found is None:
+            found = dt_util.parse_datetime(state.state)
+        if found is None:
             return None
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=dt_util.get_default_time_zone())
-        if value <= now or value - now > dt.timedelta(days=2):
-            return None
-        return value
-
-    def alarm_source(self) -> str | None:
-        """Where the next alarm comes from (for the status sensor)."""
-        now = dt_util.now()
-        if self._alarm_from_iphone(now):
-            return "iphone"
-        if self._alarm_from_sensor(now):
-            return "sensor"
-        if self.next_wake:
-            return "fixed_time"
+        if found.tzinfo is None:
+            found = found.replace(tzinfo=dt_util.get_default_time_zone())
+        if now < found <= now + dt.timedelta(hours=24):
+            return found, "sensor"
         return None
 
-    def compute_next_alarm(self, now: dt.datetime | None = None) -> dt.datetime | None:
-        """When the next alarm is (the end of the wake-up ramp)."""
-        now = now or dt_util.now()
-        # 1. The iPhone's alarm, as reported by an iOS Shortcut.
-        from_iphone = self._alarm_from_iphone(now)
-        if from_iphone is not None:
-            return from_iphone
-        # 2. An optional timestamp sensor / input_datetime.
-        from_sensor = self._alarm_from_sensor(now)
-        if from_sensor is not None:
-            return from_sensor
-        # 3. The fixed time of each weekday that is switched on.
+    def _fixed_next(self, alarm: WakeAlarm, now: dt.datetime) -> dt.datetime | None:
+        """Next time this alarm rings by its own days and time."""
         local = dt_util.as_local(now)
         for days in range(8):
             day = local.date() + dt.timedelta(days=days)
-            name = WEEKDAYS[day.weekday()]
-            if not self.settings.get(wake_day_on_key(name)):
+            if WEEKDAYS[day.weekday()] not in alarm.days:
                 continue
-            wake_time: dt.time = self.settings[wake_day_time_key(name)]
-            alarm = dt_util.as_local(
-                dt.datetime.combine(day, wake_time).replace(
+            when = dt_util.as_local(
+                dt.datetime.combine(day, alarm.time).replace(
                     tzinfo=dt_util.get_default_time_zone()
                 )
             )
-            if alarm > now:
-                return alarm
+            if when > now:
+                return when
         return None
+
+    def compute_next_alarms(
+        self, now: dt.datetime | None = None
+    ) -> dict[str, tuple[dt.datetime, str]]:
+        """Next ring time and its source for every alarm that is switched on.
+
+        An alarm with "follow the iPhone alarm" uses the phone's alarm instead
+        of its own time while the phone reports one (the first such alarm, by
+        name, if there are several).
+        """
+        now = now or dt_util.now()
+        result: dict[str, tuple[dt.datetime, str]] = {}
+        external = self._external_alarm(now)
+        external_used = False
+        for alarm in sorted(self.alarms.values(), key=lambda a: a.name.lower()):
+            if not self.settings.get(alarm_on_key(alarm.alarm_id), True):
+                continue
+            skipped = self._skipped.get(alarm.alarm_id)
+            if alarm.follow_iphone and external is not None and not external_used:
+                external_used = True
+                if external[0] != skipped:
+                    result[alarm.alarm_id] = external
+                    continue
+            fixed = self._fixed_next(alarm, now)
+            if fixed is not None and fixed == skipped:
+                fixed = self._fixed_next(alarm, fixed + dt.timedelta(minutes=1))
+            if fixed is not None:
+                result[alarm.alarm_id] = (fixed, "fixed_time")
+        return result
+
+    def alarm_source(self) -> str | None:
+        """Where the next alarm comes from (for the status sensor)."""
+        nxt = self._next()
+        return nxt[2] if nxt else None
+
+    def _next(self) -> tuple[str, dt.datetime, str] | None:
+        if not self.next_alarms:
+            return None
+        alarm_id = min(self.next_alarms, key=lambda k: self.next_alarms[k][0])
+        when, source = self.next_alarms[alarm_id]
+        return alarm_id, when, source
 
     @callback
     def schedule_wake_up(self) -> None:
@@ -821,55 +1005,108 @@ class AdaptiveHomeController:
         if self._wake_unsub:
             self._wake_unsub()
             self._wake_unsub = None
+        self.next_alarms = {}
         self.next_wake = None
         if not self._started or not self.settings.get(S_WAKE_ENABLED):
             self.notify()
             return
-        if not self._wake_lights():
-            _LOGGER.warning("Wake-up is on but no wake-up lights are picked")
-            self.notify()
-            return
         now = dt_util.now()
-        alarm = self.compute_next_alarm(now)
-        if alarm is None:
+        self.next_alarms = self.compute_next_alarms(now)
+        nxt = self._next()
+        if nxt is None:
             self.notify()
             return
-        self.next_wake = alarm
-        duration = dt.timedelta(minutes=float(self.settings[S_WAKE_DURATION]))
-        start = alarm - duration
-        if self.wake is not None and self.wake.end == alarm:
+        alarm_id, ring, _source = nxt
+        self.next_wake = ring
+        alarm = self.alarms[alarm_id]
+        start = ring - dt.timedelta(minutes=alarm.duration)
+        if self.wake is not None and self.wake.end == ring:
             self.notify()
             return
         if start <= now:
-            self.hass.async_create_task(self.async_start_wake_up(end=alarm))
+            if self.presence_ok(alarm):
+                self.hass.async_create_task(
+                    self.async_start_wake_up(alarm_id, end=ring)
+                )
+            else:
+                self._skipped[alarm_id] = ring
         else:
             self._wake_unsub = async_track_point_in_time(
                 self.hass, self._wake_due, start
             )
         self.notify()
 
+    def presence_ok(self, alarm: WakeAlarm) -> bool:
+        """The alarm's "only when someone is home" condition."""
+        if not alarm.presence:
+            return True
+        zone = self.hass.states.get(alarm.presence_zone)
+        if alarm.presence_zone == "zone.home":
+            zone_state = "home"
+        else:
+            zone_state = (
+                zone.attributes.get("friendly_name") if zone else None
+            ) or alarm.presence_zone.split(".", 1)[1]
+        for eid in alarm.presence:
+            state = self.hass.states.get(eid)
+            if state is None:
+                continue
+            domain = eid.split(".", 1)[0]
+            if domain == "zone":
+                try:
+                    if int(state.state) > 0:
+                        return True
+                except ValueError:
+                    continue
+            elif domain in ("person", "device_tracker"):
+                if state.state == zone_state:
+                    return True
+            elif state.state == "on":
+                return True
+        return False
+
     async def _wake_due(self, _now: dt.datetime) -> None:
         self._wake_unsub = None
-        if self.next_wake is not None:
-            await self.async_start_wake_up(end=self.next_wake)
+        nxt = self._next()
+        if nxt is None:
+            return
+        alarm = self.alarms[nxt[0]]
+        if not self.presence_ok(alarm):
+            _LOGGER.info("Wake-up %s skipped: nobody is home", alarm.name)
+            self._skipped[alarm.alarm_id] = nxt[1]
+            self.schedule_wake_up()
+            return
+        await self.async_start_wake_up(nxt[0], end=nxt[1], scheduled=True)
 
     async def async_start_wake_up(
         self,
+        alarm_id: str | None = None,
         *,
         end: dt.datetime | None = None,
         duration_minutes: float | None = None,
         from_off: bool = False,
+        scheduled: bool = False,
     ) -> None:
-        """Start a wake-up ramp now that ends at `end`.
+        """Start an alarm's sunrise now; it ends at `end`.
 
-        `from_off` (used by the test button) switches the wake-up lights off
-        first, so the whole sunrise is visible.
+        `from_off` (used by the test buttons) switches its lights off first,
+        so the whole sunrise is visible.
         """
-        lights = set(self._wake_lights())
+        if alarm_id is None:
+            if not self.alarms:
+                _LOGGER.warning("No wake-up alarms have been added")
+                return
+            alarm_id = sorted(self.alarms.values(), key=lambda a: a.name.lower())[0].alarm_id
+        alarm = self.alarms.get(alarm_id)
+        if alarm is None:
+            _LOGGER.warning("Unknown wake-up alarm %s", alarm_id)
+            return
+        lights = set(self._alarm_lights(alarm))
         if not lights:
-            _LOGGER.warning("No wake-up lights are picked")
+            _LOGGER.warning("Wake-up alarm %s has no lights", alarm.name)
             return
         await self.async_stop_wake_up(reschedule=False)
+        self._cancel_auto_off()
         if from_off:
             await self.hass.services.async_call(
                 "light",
@@ -880,8 +1117,11 @@ class AdaptiveHomeController:
             )
         now = dt_util.utcnow()
         if end is None:
-            minutes = duration_minutes or float(self.settings[S_WAKE_DURATION])
+            minutes = duration_minutes or alarm.duration
             end = now + dt.timedelta(minutes=minutes)
+            start = now
+        else:
+            start = min(now, end - dt.timedelta(minutes=alarm.duration))
         floor: dict[str, int] = {}
         for eid in lights:
             state = self.hass.states.get(eid)
@@ -889,12 +1129,13 @@ class AdaptiveHomeController:
                 floor[eid] = int(state.attributes.get(ATTR_BRIGHTNESS) or 255)
         if self.wake_conf.get(CONF_WAKE_ENDS_SLEEP) and self.settings.get(S_SLEEP):
             self.settings[S_SLEEP] = False
-        planned_duration = dt.timedelta(minutes=float(self.settings[S_WAKE_DURATION]))
-        start = min(now, end - planned_duration) if duration_minutes is None else now
-        self.wake = WakeRun(start=start, end=end, lights=lights, floor=floor)
+        self.wake = WakeRun(
+            start=start, end=end, lights=lights, alarm=alarm, floor=floor,
+            scheduled=scheduled,
+        )
         _LOGGER.info(
-            "Wake-up started for %s (already on: %s), ends %s",
-            sorted(lights), sorted(floor), end,
+            "Wake-up %s started for %s (already on: %s), ends %s",
+            alarm.name, sorted(lights), sorted(floor), end,
         )
         self._track_light_states()
         await self._wake_step(now)
@@ -916,14 +1157,15 @@ class AdaptiveHomeController:
         run = self.wake
         if run is None:
             return
+        alarm = run.alarm
         total = (run.end - run.start).total_seconds()
         progress = 1.0 if total <= 0 else (now - run.start).total_seconds() / total
         brightness, kelvin = curves.wake_up_values(
             progress,
-            start_brightness=float(self.settings[S_WAKE_START_BRIGHTNESS]),
-            end_brightness=float(self.settings[S_WAKE_END_BRIGHTNESS]),
-            start_kelvin=int(self.settings[S_WAKE_START_COLOR_TEMP]),
-            end_kelvin=int(self.settings[S_WAKE_END_COLOR_TEMP]),
+            start_brightness=float(alarm.start_brightness),
+            end_brightness=float(alarm.end_brightness),
+            start_kelvin=int(alarm.start_color_temp),
+            end_kelvin=int(alarm.end_color_temp),
         )
         kelvin = int(round(kelvin / KELVIN_STEP) * KELVIN_STEP)
         for eid in list(run.lights):
@@ -942,6 +1184,8 @@ class AdaptiveHomeController:
             # An on/off-only light just gets switched on once.
             await self._send(eid, data, None, allow_empty=True)
         if progress >= 1.0 or not run.lights:
+            if progress >= 1.0 and run.scheduled:
+                self._schedule_auto_off(run)
             await self.async_stop_wake_up(reschedule=True)
 
     async def async_stop_wake_up(self, *, reschedule: bool = True) -> None:
@@ -956,6 +1200,88 @@ class AdaptiveHomeController:
                 self._last_sent.pop(eid, None)
         if reschedule:
             self.schedule_wake_up()
+        self.notify()
+
+    # ------------------------------------------------------------------
+    # Auto-off after wake-up
+    # ------------------------------------------------------------------
+    def auto_off_time(self, alarm: WakeAlarm, rang: dt.datetime) -> dt.datetime | None:
+        """When an alarm that rang at `rang` switches its lights off again."""
+        if alarm.auto_off == "after":
+            return rang + dt.timedelta(minutes=float(alarm.auto_off_minutes))
+        if alarm.auto_off == "at":
+            local = dt_util.as_local(rang)
+            when = local.replace(
+                hour=alarm.auto_off_time.hour,
+                minute=alarm.auto_off_time.minute,
+                second=alarm.auto_off_time.second,
+                microsecond=0,
+            )
+            if when <= local:
+                # Off time is before the alarm (e.g. the iPhone alarm rang
+                # late): nothing to do today.
+                return None
+            return when
+        return None
+
+    def _schedule_auto_off(self, run: WakeRun) -> None:
+        self._cancel_auto_off()
+        when = self.auto_off_time(run.alarm, run.end)
+        if when is None:
+            return
+        lights = set(self._alarm_lights(run.alarm))
+        self.auto_off = AutoOff(alarm=run.alarm, lights=lights, when=when)
+        self.auto_off.unsub = async_track_point_in_time(
+            self.hass, self._auto_off_due, when
+        )
+        _LOGGER.info("Wake-up %s: lights go off at %s", run.alarm.name, when)
+        self.notify()
+
+    def _cancel_auto_off(self) -> None:
+        if self.auto_off is not None:
+            if self.auto_off.unsub:
+                self.auto_off.unsub()
+            self.auto_off = None
+
+    def _touch(self, lights: set[str]) -> None:
+        """Remember lights changed by hand after a wake-up."""
+        if self.auto_off is None or not lights:
+            return
+        expanded: set[str] = set()
+        for eid in lights:
+            expanded.update(self._expand(eid) if eid.startswith("light.") else {eid})
+        self.auto_off.touched.update((expanded | lights) & self.auto_off.lights)
+
+    async def _auto_off_due(self, _now: dt.datetime) -> None:
+        pending = self.auto_off
+        self.auto_off = None
+        if pending is None:
+            return
+        lights = set(pending.lights)
+        if pending.alarm.auto_off_keep_changed:
+            lights -= pending.touched
+            lights -= {eid for eid, what in self.manual.items() if what}
+        lights = {
+            eid
+            for eid in lights
+            if (state := self.hass.states.get(eid)) is not None
+            and state.state == STATE_ON
+        }
+        if not lights:
+            _LOGGER.info("Wake-up %s: nothing to switch off", pending.alarm.name)
+            self.notify()
+            return
+        _LOGGER.info("Wake-up %s: switching off %s", pending.alarm.name, sorted(lights))
+        try:
+            await self.hass.services.async_call(
+                "light",
+                "turn_off",
+                {ATTR_ENTITY_ID: sorted(lights)},
+                blocking=True,
+                context=self._context(),
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Could not switch off the wake-up lights")
         self.notify()
 
     # ------------------------------------------------------------------
@@ -975,7 +1301,11 @@ class AdaptiveHomeController:
             "wake_up_running": self.wake is not None,
             "wake_up_lights": sorted(self.wake.lights) if self.wake else [],
             "next_wake_up": self.next_wake.isoformat() if self.next_wake else None,
+            "next_wake_up_alarm": (
+                self.alarms[n[0]].name if (n := self._next()) else None
+            ),
             "next_wake_up_source": self.alarm_source(),
+            "lights_off_at": self.auto_off.when.isoformat() if self.auto_off else None,
         }
 
     def expected_payload(self, entity_id: str) -> dict[str, Any]:
