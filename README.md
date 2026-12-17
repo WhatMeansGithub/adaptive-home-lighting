@@ -194,9 +194,9 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-To release a new version: bump `version` in `custom_components/adaptive_home/manifest.json`,
-commit, and push a tag with the same number (e.g. `v0.4.0`). The release workflow publishes
-it and HACS offers it as an update.
+To release a new version, bump `version` in `custom_components/adaptive_home/manifest.json`,
+push to `main`, then publish a GitHub release with the tag `v` + that version (e.g. `v0.4.0`).
+The release workflow attaches `adaptive_home.zip`, and HACS offers the release as an update.
 
 ## License and credits
 
