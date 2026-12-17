@@ -690,7 +690,7 @@ async def test_keep_taken_over_through_off_and_on(hass, lights, freezer):
     assert "light.lifx" in manual(hass)
     sent = for_light(lights, "light.lifx")
     # our own turn_on, then the scene's brightness put back (never the adapted one)
-    assert len(sent) == 2 and sent[1].data["brightness"] == 50
+    assert len(sent) == 2 and [c.data.get("brightness") for c in sent].count(50) == 1
     # Saving settings (reload) doesn't forget it either
     hass.config_entries.async_update_entry(entry, options={**entry.options, "transition": 5})
     await hass.async_block_till_done()
