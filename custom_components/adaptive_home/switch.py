@@ -87,10 +87,10 @@ class SettingSwitch(RestoringEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on."""
-        await self.controller.async_set(self.key, True)
+        await self.controller.async_set(self.key, True, self._context, self.entity_id)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off."""
         if self.key == S_WAKE_ENABLED and self.controller.wake is not None:
             await self.controller.async_stop_wake_up(reschedule=False)
-        await self.controller.async_set(self.key, False)
+        await self.controller.async_set(self.key, False, self._context, self.entity_id)

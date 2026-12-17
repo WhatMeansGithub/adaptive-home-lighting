@@ -419,11 +419,37 @@ class AdaptiveHomeController:
         """Set a value at startup without side effects."""
         self.settings[key] = value
 
-    async def async_set(self, key: str, value: Any) -> None:
+    async def async_describe_source(self, context: Context | None) -> str:
+        """Say who or what made a change, for the activity log."""
+        if context is None:
+            return "unknown"
+        if context.id in self._own_contexts:
+            return "Adaptive Home itself"
+        ids = {context.id, context.parent_id} - {None}
+        for state in self.hass.states.async_all(("automation", "script")):
+            if state.context.id in ids:
+                kind = "automation" if state.domain == "automation" else "script"
+                return f"{kind} {state.name}"
+        if context.user_id:
+            user = await self.hass.auth.async_get_user(context.user_id)
+            return f"user {user.name}" if user else "a user"
+        if context.parent_id:
+            return "an automation, script or scene"
+        return "a device or integration (HomeKit, a remote...)"
+
+    async def async_set(
+        self, key: str, value: Any, context: Context | None = None, entity_id: str | None = None
+    ) -> None:
         """Change a setting from an entity and react to it."""
         old = self.settings.get(key)
         self.settings[key] = value
         self.notify()
+        if key == S_ENABLED and entity_id and self._started:
+            source = await self.async_describe_source(context)
+            if old == value:
+                self.log(entity_id, f"{'on' if value else 'off'} again (no change) by {source}")
+            else:
+                self.log(entity_id, f"switched {'on' if value else 'off'} by {source}")
         if old == value or not self._started:
             return
         if key == S_ENABLED and value:
@@ -1046,6 +1072,7 @@ class AdaptiveHomeController:
                 self.reset_manual({eid}, reason="switched off")
             elif self.manual.get(eid) and old is not None and old.state == STATE_ON:
                 self.remembered[eid] = remembered_payload(old.attributes)
+                self.log(eid, "switched off: stays taken over, its brightness and color remembered")
             self._last_sent.pop(eid, None)
             if self.wake:
                 self.wake.lights.discard(eid)
@@ -1063,6 +1090,7 @@ class AdaptiveHomeController:
                 self._detect_outside_change(eid, new)
             return
         if eid in (self.wake.lights if self.wake else set()):
+            self.log(eid, "switched on: part of the running wake-up, left to the alarm")
             return
         if self._in_scene_window() and self.conf[CONF_ADAPT_ON_TURN_ON] == "bare_only":
             self._turn_on_with_attrs.pop(eid, None)

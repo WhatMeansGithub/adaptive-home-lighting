@@ -761,3 +761,20 @@ async def test_restores_scene_on_bulbs_that_forget_it(hass, lights, freezer):
     assert "light.lifx" in manual(hass)
     # Without "stay taken over" nothing is restored: it adapts
     assert hass.data[DOMAIN].remembered == {}
+
+
+async def test_activity_log_says_who_switched_master(hass, lights, freezer):
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    hass.states.async_set("automation.old_al", "on", {"friendly_name": "Old AL fix"})
+    trig = Context()
+    hass.states.async_set(
+        "automation.old_al", "on", {"friendly_name": "Old AL fix", "last_triggered": "now"}, context=trig
+    )
+    sw = "switch.adaptive_home_adaptive_lighting"
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": sw}, blocking=True, context=Context(parent_id=trig.id)
+    )
+    await hass.services.async_call("switch", "turn_on", {"entity_id": sw}, blocking=True, context=Context())
+    texts = [a["text"] for a in hass.data[DOMAIN].activity if a["entity_id"] == sw][::-1]
+    assert texts[0] == "switched off by automation Old AL fix"
+    assert texts[1].startswith("switched on by a device or integration")

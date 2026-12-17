@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.5
+
+- Recent activity now shows who switched Adaptive lighting on or off: you, an automation or script (by name), or a device such as HomeKit. Switching it on still makes every light adapt again, like "Resume adaptive lighting".
+- Recent activity also shows when a taken-over light is switched off ("stays taken over, its brightness and color remembered"), so every off and on of a light is visible.
+
 ## 0.6.4
 
 - Taken-over lights now come back the way you left them. With "Stay taken over when switched off" on, the integration remembers each taken-over light's brightness and color when it's switched off. When you switch it back on with a plain switch-on (dashboard, HomeKit, a switch), it puts the scene's brightness and color back. This is for bulbs such as Lidl Livarno that forget their color when switched off. It sends this twice, right away and again after 2 seconds, for bulbs that ignore the first command.
