@@ -778,3 +778,26 @@ async def test_activity_log_says_who_switched_master(hass, lights, freezer):
     texts = [a["text"] for a in hass.data[DOMAIN].activity if a["entity_id"] == sw][::-1]
     assert texts[0] == "switched off by automation Old AL fix"
     assert texts[1].startswith("switched on by a device or integration")
+
+
+async def test_plain_switch_on_sends_scene_color_right_away(hass, lights, freezer):
+    hass.states.async_set("scene.movie", "x", {"entity_id": ["light.lifx"]})
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00", options={"keep_manual_when_off": True})
+    register_scene(hass, lights, {"light.lifx": {"brightness": 50}})
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.movie"}, blocking=True)
+    freezer.tick(dt.timedelta(seconds=20))
+    await hass.services.async_call("light", "turn_off", {"entity_id": "light.lifx"}, blocking=True)
+    await hass.async_block_till_done()
+    lights.clear()
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx"}, blocking=True)
+    await hass.async_block_till_done()
+    sent = for_light(lights, "light.lifx")
+    assert any(c.data.get("brightness") == 50 for c in sent)
+    assert all(c.data.get("brightness", 50) == 50 for c in sent)  # never adapted
+    texts = [a["text"] for a in hass.data[DOMAIN].activity if a["entity_id"] == "light.lifx"]
+    assert sum(t.startswith("switched on: put back") for t in texts) == 1
+    assert not any("[it reported them already]" in t for t in texts)  # sent with the switch-on
+    freezer.tick(dt.timedelta(seconds=3))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(for_light(lights, "light.lifx")) == len(sent) + 1  # the follow-up for slow bulbs

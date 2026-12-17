@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.6
+
+- Shorter white flash when a taken-over light is switched back on. When you switch it on from Home Assistant, the dashboard or HomeKit, its scene brightness and color are now sent along with the switch-on, instead of after the bulb reports that it's on. The second send after 2 seconds stays, for bulbs that ignore the first one.
+
 ## 0.6.5
 
 - Recent activity now shows who switched Adaptive lighting on or off: you, an automation or script (by name), or a device such as HomeKit. Switching it on still makes every light adapt again, like "Resume adaptive lighting".
