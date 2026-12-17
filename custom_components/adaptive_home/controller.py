@@ -297,6 +297,8 @@ class AdaptiveHomeController:
         self.next_wake: dt.datetime | None = None
         self._wake_unsub: CALLBACK_TYPE | None = None
         self.auto_off: AutoOff | None = None
+        # Set while the calibration page is open: field label -> (light, kind).
+        self.cal_fields: dict[str, tuple[str, str]] = {}
         self._unsubs: list[CALLBACK_TYPE] = []
         self._state_unsub: CALLBACK_TYPE | None = None
         self._started = False
@@ -1287,6 +1289,46 @@ class AdaptiveHomeController:
         if reschedule:
             self.schedule_wake_up()
         self.notify()
+
+    # ------------------------------------------------------------------
+    # Live calibration preview
+    # ------------------------------------------------------------------
+    async def async_calibration_preview(self, values: dict[str, Any]) -> bool:
+        """Show calibration values on the bulbs right away (not saved).
+
+        `values` is the calibration page's form data. Only bulbs whose value
+        changed get a command, without a fade, so dragging a slider is instant.
+        """
+        if not self.cal_fields or not self.settings.get(S_CALIBRATION):
+            return False
+        flat: dict[str, Any] = {}
+        for key, value in values.items():
+            if isinstance(value, dict):
+                flat.update(value)
+            else:
+                flat[key] = value
+        changed: set[str] = set()
+        everything = False
+        for key, setting in (
+            ("reference_color", S_CAL_COLOR_TEMP),
+            ("reference_brightness", S_CAL_BRIGHTNESS),
+        ):
+            if key in flat and float(flat[key]) != float(self.settings.get(setting) or 0):
+                self.settings[setting] = float(flat[key])
+                everything = True
+        for label, (eid, kind) in self.cal_fields.items():
+            if label not in flat:
+                continue
+            key = offset_key(eid) if kind == "offset" else scale_key(eid)
+            value = float(flat[label])
+            if float(self.settings.get(key, 0 if kind == "offset" else 100)) != value:
+                self.settings[key] = value
+                changed.add(eid)
+        if everything:
+            await self.async_apply(transition=0, force=True)
+        elif changed:
+            await self.async_apply(transition=0, force=True, only=changed)
+        return True
 
     # ------------------------------------------------------------------
     # Auto-off after wake-up

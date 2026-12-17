@@ -382,6 +382,8 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                 self._cal_fields[f"{label} · color offset"] = (eid, "offset")
                 self._cal_fields[f"{label} · brightness"] = (eid, "scale")
             await controller.async_set(S_CALIBRATION, True)
+        # The full-page settings preview changes live through this mapping.
+        controller.cal_fields = self._cal_fields
 
         if user_input is not None:
             flat = _flatten(user_input)
@@ -400,6 +402,7 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
             await controller.async_apply(transition=1, force=True)
             if flat.get("finish"):
                 self._calibrating = False
+                controller.cal_fields = {}
                 await controller.async_set(S_CALIBRATION, False)
                 return self._save({CONF_CALIBRATION: self._cal_values})
 
@@ -408,11 +411,11 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
             value = self._cal_values[eid][kind]
             if kind == "offset":
                 bulb_fields[vol.Optional(field_key, default=value)] = _num(
-                    -1500, 1500, 25, "K", BOX
+                    -1000, 1000, 10, "K"
                 )
             else:
                 bulb_fields[vol.Optional(field_key, default=value)] = _num(
-                    5, 300, 1, "%", BOX
+                    10, 200, 1, "%"
                 )
         schema = vol.Schema(
             {
@@ -446,6 +449,7 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
         controller = self._controller()
         if controller is None:
             return
+        controller.cal_fields = {}
         from .controller import S_CALIBRATION, offset_key, scale_key  # noqa: PLC0415
 
         saved = self._current.get(CONF_CALIBRATION) or {}

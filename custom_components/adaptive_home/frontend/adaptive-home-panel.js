@@ -60,7 +60,18 @@ const STYLE = `
   .error { color: var(--error-color); font-size: 14px; }
   .form-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 16px; }
   .empty { text-align: center; padding: 32px 16px; color: var(--secondary-text-color); }
-  ha-form { display: block; }
+  ha-form { display: block; max-width: 760px; }
+  .cal { max-width: 700px; }
+  .cal h3 { font-size: 16px; font-weight: 500; margin: 20px 0 4px; }
+  .cal-row { display: grid; grid-template-columns: minmax(110px, 160px) 1fr 96px; gap: 12px; align-items: center; padding: 4px 0; }
+  .cal-row label { font-size: 14px; color: var(--secondary-text-color); }
+  .cal-row input[type=range] { width: 100%; accent-color: var(--primary-color); }
+  .cal-row .num { display: flex; align-items: center; gap: 4px; }
+  .cal-row input[type=number] { width: 64px; font: inherit; font-size: 14px; padding: 6px; border-radius: 6px;
+    border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); }
+  .cal-row .unit { font-size: 12px; color: var(--secondary-text-color); }
+  .cal-live { font-size: 13px; color: var(--secondary-text-color); margin: 8px 0 0; }
+  @media (max-width: 600px) { .cal-row { grid-template-columns: 1fr 80px; } .cal-row label { grid-column: 1 / -1; } }
 `;
 
 class AdaptiveHomePanel extends HTMLElement {
@@ -175,7 +186,10 @@ class AdaptiveHomePanel extends HTMLElement {
     const url = new URL(window.location.href);
     url.searchParams.set("tab", id);
     window.history.replaceState(window.history.state, "", url);
-    for (const b of this.shadowRoot.querySelectorAll(".tab")) b.toggleAttribute("active", b.dataset.tab === id);
+    for (const b of this.shadowRoot.querySelectorAll(".tab")) {
+      b.toggleAttribute("active", b.dataset.tab === id);
+      if (b.dataset.tab === id) b.scrollIntoView({ inline: "center", block: "nearest" });
+    }
     this._cards = [];
     this._forms = [];
     this._content.innerHTML = "";
@@ -500,6 +514,10 @@ class AdaptiveHomePanel extends HTMLElement {
       body.appendChild(this._el("p", { class: "error" }, step.reason || "This page is not available."));
       return;
     }
+    if (stepId === "calibrate" && opts.prefix === "options") {
+      this._renderCalibration(body, step, opts);
+      return;
+    }
     const sections = (step.data_schema || []).filter((s) => s.type === "expandable").map((s) => s);
     const findSection = (name) => sections.find((s) => (s.schema || []).some((f) => f.name === name))?.name;
     const lookup = (field, kind, path) => {
@@ -577,6 +595,112 @@ class AdaptiveHomePanel extends HTMLElement {
           }
           opts.onDone?.(result);
         }
+      } catch (err) {
+        status.className = "error";
+        status.textContent = err?.body?.message || err?.message || String(err);
+      } finally {
+        save.disabled = false;
+      }
+    }, "primary");
+    actions.appendChild(save);
+    body.appendChild(actions);
+  }
+
+  /**
+   * Calibration: one row per value (name, slider, number box), and the bulbs
+   * change while you drag. Saved only with "Save calibration".
+   */
+  _renderCalibration(body, step, opts) {
+    const wrap = this._el("div", { class: "cal" });
+    body.appendChild(wrap);
+    const data = {};
+    let timer = null;
+    let sending = false;
+    let again = false;
+    const live = this._el("p", { class: "cal-live" }, "Changes show on the lights as you move a slider.");
+    const preview = async () => {
+      if (sending) {
+        again = true;
+        return;
+      }
+      sending = true;
+      try {
+        await this._hass.callWS({ type: `${DOMAIN}/calibration_preview`, values: data });
+        live.textContent = "Changes show on the lights as you move a slider.";
+      } catch (err) {
+        live.textContent = `Couldn't show the change: ${err.message || err.code || err}`;
+      } finally {
+        sending = false;
+        if (again) {
+          again = false;
+          preview();
+        }
+      }
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(preview, 120);
+    };
+    const row = (field, label, target) => {
+      const sel = field.selector?.number || {};
+      const value = field.default ?? sel.min ?? 0;
+      target[field.name] = value;
+      const r = this._el("div", { class: "cal-row" });
+      r.appendChild(this._el("label", {}, label));
+      const range = this._el("input", { type: "range", min: sel.min, max: sel.max, step: sel.step || 1 });
+      range.value = value;
+      const num = this._el("input", { type: "number", min: sel.min, max: sel.max, step: sel.step || 1 });
+      num.value = value;
+      const set = (v) => {
+        const n = Number(v);
+        if (Number.isNaN(n)) return;
+        target[field.name] = n;
+        range.value = n;
+        num.value = n;
+        schedule();
+      };
+      range.addEventListener("input", () => set(range.value));
+      num.addEventListener("change", () => set(num.value));
+      const box = this._el("div", { class: "num" });
+      box.appendChild(num);
+      box.appendChild(this._el("span", { class: "unit" }, sel.unit_of_measurement || ""));
+      r.appendChild(range);
+      r.appendChild(box);
+      return r;
+    };
+    let lastBulb = null;
+    for (const field of step.data_schema || []) {
+      if (field.type === "expandable") {
+        data[field.name] = {};
+        wrap.appendChild(this._el("h3", {}, this._t(`options.step.calibrate.sections.${field.name}.name`) || "Reference"));
+        for (const f of field.schema || []) {
+          const label = this._t(`options.step.calibrate.sections.${field.name}.data.${f.name}`) || f.name;
+          wrap.appendChild(row(f, label.replace(/^Reference (\w)/, (_m, c) => c.toUpperCase()), data[field.name]));
+        }
+      } else if (field.selector?.number) {
+        const [bulb, kind] = field.name.split(" · ");
+        if (bulb !== lastBulb) {
+          wrap.appendChild(this._el("h3", {}, bulb));
+          lastBulb = bulb;
+        }
+        wrap.appendChild(row(field, kind === "brightness" ? "Brightness" : "Color offset", data));
+      }
+    }
+    wrap.appendChild(live);
+
+    const actions = this._el("div", { class: "form-actions" });
+    const status = this._el("span", { class: "muted" });
+    actions.appendChild(status);
+    const save = this._button("Save calibration", async () => {
+      save.disabled = true;
+      try {
+        const result = await this._hass.callApi(
+          "POST",
+          `config/config_entries/options/flow/${step.flow_id}`,
+          { ...data, finish: true },
+        );
+        if (result.type === "form") this._renderFlowForm(body, result, opts);
+        else opts.onDone?.(result);
       } catch (err) {
         status.className = "error";
         status.textContent = err?.body?.message || err?.message || String(err);

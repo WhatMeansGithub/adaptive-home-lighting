@@ -103,7 +103,7 @@
       },
       "calibrate": {
         "title": "Calibrate bulbs",
-        "description": "All lights now show the reference color and brightness. Change a bulb's color offset (K, + = cooler, − = warmer) and brightness (%, below 100 = dimmer), then press Apply (Submit in the dialog) to see it on the lights. Tick \"Done, save calibration\" and press it again to save. Leaving without that undoes the changes.",
+        "description": "All lights now show the reference color and brightness. Change each bulb's color offset (K, + = cooler, − = warmer) and brightness (%, below 100 = dimmer) until they match. On the Adaptive Home page the lights change as you drag; in this dialog press Submit to see them. Tick \"Done, save calibration\" to save. Leaving without saving undoes the changes.",
         "data": {
           "finish": "Done, save calibration"
         },

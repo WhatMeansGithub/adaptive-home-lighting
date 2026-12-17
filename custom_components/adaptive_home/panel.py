@@ -55,6 +55,7 @@ async def async_setup_frontend(hass: HomeAssistant) -> None:
     if not hass.data.get(_WS_DONE):
         hass.data[_WS_DONE] = True
         websocket_api.async_register_command(hass, ws_overview)
+        websocket_api.async_register_command(hass, ws_calibration_preview)
     if hass.data.get(_STATIC_DONE) or "http" not in hass.config.components:
         return
     from homeassistant.components.http import StaticPathConfig  # noqa: PLC0415
@@ -133,6 +134,25 @@ def ws_overview(
         connection.send_error(msg["id"], "not_loaded", "Adaptive Home isn't running")
         return
     connection.send_result(msg["id"], overview(hass, controller))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/calibration_preview",
+        vol.Required("values"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_calibration_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Show calibration values on the bulbs while the sliders move."""
+    controller: AdaptiveHomeController | None = hass.data.get(DOMAIN)
+    if controller is None or not await controller.async_calibration_preview(msg["values"]):
+        connection.send_error(msg["id"], "not_calibrating", "The calibration page isn't open")
+        return
+    connection.send_result(msg["id"], {})
 
 
 def async_register_panel(hass: HomeAssistant, controller: AdaptiveHomeController) -> bool:

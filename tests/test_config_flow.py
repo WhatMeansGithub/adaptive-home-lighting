@@ -215,3 +215,35 @@ async def test_sun_adjustments_for_brightness_only_when_ticked(hass, lights, fre
     hass.config_entries.async_update_entry(entry, options={**entry.options, "sun_adjust_brightness": True})
     await hass.async_block_till_done()
     assert hass.data[DOMAIN].ramp_starts()[1].hour == 19
+
+
+async def test_calibration_live_preview(hass, lights, freezer, hass_ws_client):  # noqa: F811
+    entry = await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    controller = hass.data[DOMAIN]
+    assert not await controller.async_calibration_preview({"x": 1})  # page not open
+    result = await open_page(hass, entry, "calibrate")
+    await hass.async_block_till_done()
+    fields = [str(k) for k in result["data_schema"].schema]
+    ikea_offset = next(f for f in fields if f.startswith("light.ikea_1") and "color" in f)
+    lifx_scale = next(f for f in fields if f.startswith("light.lifx") and "bright" in f)
+    lights.clear()
+    assert await controller.async_calibration_preview(
+        {"reference": {"reference_color": 2700, "reference_brightness": 60}, ikea_offset: 400, lifx_scale: 100}
+    )
+    await hass.async_block_till_done()
+    # Only the changed bulb, instantly
+    sent = for_light(lights, "light.ikea_1")
+    assert sent and sent[-1].data["color_temp_kelvin"] == 3100
+    assert "transition" not in sent[-1].data or sent[-1].data["transition"] == 0
+    assert for_light(lights, "light.lifx") == []
+    # Moving the reference updates every bulb
+    lights.clear()
+    await controller.async_calibration_preview({"reference": {"reference_color": 3000}})
+    await hass.async_block_till_done()
+    assert for_light(lights, "light.lifx")[-1].data["color_temp_kelvin"] == 3000
+    # Nothing saved until the page is saved; closing undoes it
+    assert entry.options["calibration"]["light.ikea_1"]["offset"] == 100
+    hass.config_entries.options.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+    assert controller.cal_fields == {}
+    assert not await controller.async_calibration_preview({ikea_offset: 0})

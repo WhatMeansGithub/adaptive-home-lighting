@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- **Live calibration**: on the *Calibrate bulbs* tab the bulbs change while you drag, no
+  Apply needed. Only the bulb you're adjusting gets a command, without a fade. Press
+  *Save calibration* to keep the values; leaving the tab undoes them.
+- Every calibration value is a slider with a number box beside it, one row per value,
+  kept to a readable width (and stacked on phones).
+- Settings forms on the page are no wider than needed on large screens.
+
 ## 0.6.0
 
 - **Full-page settings**: *Adaptive Home* in the sidebar is now a settings page like the
