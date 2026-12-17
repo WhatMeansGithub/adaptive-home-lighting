@@ -55,6 +55,7 @@ from .const import (
     CONF_USE_RGB,
     CONF_ONLY_ON_TURN_ON,
     CONF_RESET_ON_SLEEP,
+    CONF_KEEP_MANUAL_OFF,
     CONF_SEPARATE_COMMANDS,
     CONF_TAKE_OVER,
     CONF_TAKE_OVER_MODE,
@@ -466,6 +467,7 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                 _opt(cur, CONF_ADAPT_ON_TURN_ON, DEFAULT_ADAPT_ON_TURN_ON): _choice(
                     ["bare_only", "always"], CONF_ADAPT_ON_TURN_ON
                 ),
+                _opt(cur, CONF_KEEP_MANUAL_OFF, False): BOOL,
                 _opt(cur, CONF_DETECT_NON_HA, False): BOOL,
                 _opt(cur, CONF_MANUAL_RESET, DEFAULT_MANUAL_RESET): _num(
                     0, 720, 5, "min", BOX

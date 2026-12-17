@@ -73,6 +73,7 @@ from .const import (
     CONF_DETECT_NON_HA,
     CONF_ONLY_ON_TURN_ON,
     CONF_RESET_ON_SLEEP,
+    CONF_KEEP_MANUAL_OFF,
     CONF_TAKE_OVER,
     CONF_TAKE_OVER_MODE,
     SIGNAL_UPDATE,
@@ -965,7 +966,8 @@ class AdaptiveHomeController:
         if new is None:
             return
         if new.state == STATE_OFF:
-            self.reset_manual({eid})
+            if not self.conf.get(CONF_KEEP_MANUAL_OFF):
+                self.reset_manual({eid})
             self._last_sent.pop(eid, None)
             if self.wake:
                 self.wake.lights.discard(eid)

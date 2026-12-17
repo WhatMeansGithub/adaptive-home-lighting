@@ -591,29 +591,20 @@ async def test_unload(hass, lights, freezer):
     assert DOMAIN not in hass.data
 
 
-async def test_dashboard_references_real_entities(hass, lights, freezer):
-    from custom_components.adaptive_home.panel import build_dashboard
+async def test_overview_for_the_page(hass, lights, freezer):
+    from custom_components.adaptive_home.panel import overview
 
     await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
-    board = build_dashboard(hass, hass.data[DOMAIN])
-    found = []
-
-    def walk(node):
-        if isinstance(node, dict):
-            if "entity" in node:
-                found.append(node["entity"])
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(board)
-    for e in found:
-        assert hass.states.get(e) is not None, e
-    assert "switch.wake_up_friday" in found
-    assert "button.adaptive_home_resume_adaptive_lighting" in found
-    assert len(found) == 7 + 2 + 3 * 3 + 2
+    ov = overview(hass, hass.data[DOMAIN])
+    assert ov["masters"][0] == "switch.adaptive_home_adaptive_lighting" and len(ov["masters"]) == 5
+    assert ov["resume"] == "button.adaptive_home_resume_adaptive_lighting"
+    assert [a["name"] for a in ov["alarms"]] == ["Friday", "Weekend", "Workdays"]
+    work = ov["alarms"][2]
+    assert work["switch"] == "switch.wake_up_workdays" and work["test"] == "button.wake_up_workdays_test_2_min"
+    assert work["days"] == WORKDAYS and work["time"] == "07:00"
+    for a in ov["alarms"]:
+        for key in ("switch", "test", "next_ring_sensor"):
+            assert hass.states.get(a[key]) is not None
 
 
 async def test_upgrade_removes_old_entities_keeps_alarms(hass, lights, freezer):
@@ -658,3 +649,61 @@ async def test_rgb_per_bulb(hass, lights, freezer):
     first = for_light(lights, "light.lifx")[0].data
     assert "rgb_color" in first and first["brightness"] <= 3
     assert "color_temp_kelvin" in for_light(lights, "light.ikea_1")[0].data
+
+
+async def test_turn_on_with_and_without_own_values(hass, lights, freezer):
+    """'Leave it' only applies to turn-ons that carry a brightness or color."""
+    all_off(hass, "light.lifx", "light.ikea_1")
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    lights.clear()
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx", "brightness": 40}, blocking=True)
+    await hass.async_block_till_done()
+    assert len(for_light(lights, "light.lifx")) == 1  # left as it was set
+    assert "light.lifx" in manual(hass)
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.ikea_1"}, blocking=True)
+    await hass.async_block_till_done()
+    assert len(for_light(lights, "light.ikea_1")) == 2  # plain switch-on: adapted
+    assert "light.ikea_1" not in manual(hass)
+
+
+async def test_always_adapts_turn_on_with_values(hass, lights, freezer):
+    all_off(hass, "light.lifx")
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00", options={"adapt_on_turn_on": "always"})
+    lights.clear()
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx", "brightness": 40}, blocking=True)
+    await hass.async_block_till_done()
+    assert len(for_light(lights, "light.lifx")) == 2
+    assert hass.states.get("light.lifx").attributes["brightness"] == 255
+
+
+async def test_keep_taken_over_through_off_and_on(hass, lights, freezer):
+    hass.states.async_set("scene.movie", "x", {"entity_id": ["light.lifx"]})
+    entry = await setup(hass, freezer, "2026-12-17 12:00:00+01:00", options={"keep_manual_when_off": True})
+    register_scene(hass, lights, {"light.lifx": {"brightness": 50}})
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.movie"}, blocking=True)
+    await hass.async_block_till_done()
+    freezer.tick(dt.timedelta(seconds=20))
+    await hass.services.async_call("light", "turn_off", {"entity_id": "light.lifx"}, blocking=True)
+    lights.clear()
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx"}, blocking=True)
+    await hass.async_block_till_done()
+    assert "light.lifx" in manual(hass)
+    assert len(for_light(lights, "light.lifx")) == 1  # only our own turn_on, nothing adapted
+    # Saving settings (reload) doesn't forget it either
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "transition": 5})
+    await hass.async_block_till_done()
+    assert "light.lifx" in manual(hass)
+    assert hass.states.get("light.lifx").attributes["brightness"] == 50
+
+
+async def test_default_resumes_after_off_and_on(hass, lights, freezer):
+    hass.states.async_set("scene.movie", "x", {"entity_id": ["light.lifx"]})
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    register_scene(hass, lights, {"light.lifx": {"brightness": 50}})
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.movie"}, blocking=True)
+    freezer.tick(dt.timedelta(seconds=20))
+    await hass.services.async_call("light", "turn_off", {"entity_id": "light.lifx"}, blocking=True)
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx"}, blocking=True)
+    await hass.async_block_till_done()
+    assert manual(hass) == {}
+    assert hass.states.get("light.lifx").attributes["brightness"] == 255

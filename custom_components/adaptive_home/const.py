@@ -92,6 +92,7 @@ CONF_TAKE_OVER = "take_over_control"
 CONF_TAKE_OVER_MODE = "take_over_mode"  # pause_changed | pause_all
 CONF_DETECT_NON_HA = "detect_non_ha_changes"
 CONF_RESET_ON_SLEEP = "reset_manual_on_sleep_change"
+CONF_KEEP_MANUAL_OFF = "keep_manual_when_off"  # taken-over lights stay so after off/on
 TAKE_OVER_MODES = ["pause_changed", "pause_all"]
 
 # Wake-up alarms (config subentries)

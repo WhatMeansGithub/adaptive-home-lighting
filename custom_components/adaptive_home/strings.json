@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Adaptive Home Lighting",
-        "description": "Pick the lights to adapt: single bulbs or light groups. After setup, use Configure for the schedule and settings, and Add wake-up alarm for alarms.",
+        "description": "Pick the lights to adapt: single bulbs or light groups. After setup, open Adaptive Home in the sidebar for the settings and wake-up alarms.",
         "data": {
           "lights": "Lights"
         },
@@ -24,7 +24,7 @@
     "step": {
       "init": {
         "title": "Adaptive Home settings",
-        "description": "Pick what to change. Wake-up alarms are added with \"Add wake-up alarm\" on the integration page.",
+        "description": "Tip: the Adaptive Home page in the sidebar has all of this on full-width pages, plus the wake-up alarms. Here: pick what to change.",
         "menu_options": {
           "schedule": "Brightness schedule",
           "sun": "Sunrise and sunset adjustments",
@@ -37,7 +37,7 @@
       },
       "schedule": {
         "title": "Brightness schedule",
-        "description": "Each day has two ramps: brightening in the morning, dimming in the evening. Each starts at a fixed time or at sunrise/sunset plus an offset.",
+        "description": "Each day has two ramps: brightening in the morning, dimming in the evening. Each starts at a fixed time or at sunrise/sunset (which you can shift under Sunrise and sunset adjustments).",
         "sections": {
           "morning": {
             "name": "Morning",
@@ -103,7 +103,7 @@
       },
       "calibrate": {
         "title": "Calibrate bulbs",
-        "description": "All lights now show the reference color and brightness. Change a bulb's color offset (K, + = cooler, − = warmer) and brightness (%, below 100 = dimmer), then press Submit to see it on the lights. Tick \"Done\" and submit to save. Closing this dialog undoes the changes.",
+        "description": "All lights now show the reference color and brightness. Change a bulb's color offset (K, + = cooler, − = warmer) and brightness (%, below 100 = dimmer), then press Apply (Submit in the dialog) to see it on the lights. Tick \"Done, save calibration\" and press it again to save. Leaving without that undoes the changes.",
         "data": {
           "finish": "Done, save calibration"
         },
@@ -124,6 +124,7 @@
           "take_over_control": "Take over when I change a light",
           "take_over_mode": "What stops adapting",
           "adapt_on_turn_on": "When a light is switched on with its own brightness or color",
+          "keep_manual_when_off": "Stay taken over when switched off",
           "detect_non_ha_changes": "Also notice changes made outside Home Assistant",
           "manual_control_reset": "Resume automatically after",
           "reset_manual_on_sleep_change": "Resume all lights when sleep mode changes",
@@ -132,10 +133,11 @@
         "data_description": {
           "take_over_control": "When you change a light yourself (app, switch, scene), only that bulb stops adapting, even if you changed it through a group. Off: the next update puts it back.",
           "take_over_mode": "Only what you changed (brightness or color), or both.",
-          "adapt_on_turn_on": "For example by a scene or an automation.",
+          "adapt_on_turn_on": "Only for lights switched on WITH a brightness or color (a scene, an automation, a slider). A plain switch-on (wall switch, remote, tapping the light) always adapts; the bulb's remembered scene colors don't count. To keep scene colors after off and on, use \"Stay taken over when switched off\".",
           "detect_non_ha_changes": "For example in the LIFX or IKEA app or with a Zigbee remote that isn't linked to HA. Turn off if lights stop adapting on their own.",
           "manual_control_reset": "Minutes. 0 = only when the light is switched off or you press Resume adaptive lighting.",
-          "only_adapt_on_turn_on": "Lights get the right values when switched on, but don't change while they stay on."
+          "only_adapt_on_turn_on": "Lights get the right values when switched on, but don't change while they stay on.",
+          "keep_manual_when_off": "Off (default): a light you changed adapts again once you switch it off and on. On: it stays as you or the scene set it, even after off and on, until you press Resume adaptive lighting (or the time below runs out)."
         }
       },
       "lights": {
@@ -165,14 +167,14 @@
           "initial_transition": "Fade time when a light is switched on",
           "separate_turn_on_commands": "Send brightness and color separately",
           "turn_off_sleep_mode": "Wake-up turns sleep mode off",
-          "alarm_sensor": "Alarm sensor"
+          "alarm_sensor": "Next-alarm sensor (instead of the iOS Shortcut)"
         },
         "data_description": {
           "transition": "Seconds.",
           "interval": "Seconds.",
           "initial_transition": "Seconds.",
           "separate_turn_on_commands": "Recommended for IKEA bulbs that ignore one of the two.",
-          "alarm_sensor": "Optional: any timestamp sensor or input_datetime with the next alarm, instead of the iOS Shortcut."
+          "alarm_sensor": "Optional, and not needed if you use the iOS Shortcut. Wake-up alarms with \"Follow iPhone alarm\" ring at the phone's NEXT alarm time, not when it goes off, so the light can start fading in before it. HA can't read an iPhone's alarms by itself: either the iOS Shortcut sends it ([setup steps](https://github.com/WhatMeansGithub/adaptive-home-lighting#5-iphone-alarm--wake-up)), or pick here any sensor or input_datetime that holds the next alarm time (for example an Android phone's \"Next alarm\" sensor)."
         }
       },
       "sun": {
@@ -225,7 +227,7 @@
             "time": "The lights reach full brightness at this time.",
             "days": "Days this alarm rings on.",
             "lights": "Lights that wake you up. Groups are split into their bulbs.",
-            "follow_iphone": "If the iPhone alarm (sent by the iOS Shortcut) is set for one of these days, use it instead of the time above."
+            "follow_iphone": "If the iPhone's next alarm is set for one of these days, use it instead of the time above. Needs the iOS Shortcut ([setup steps](https://github.com/WhatMeansGithub/adaptive-home-lighting#5-iphone-alarm--wake-up)) or a next-alarm sensor under Configure → Advanced."
           },
           "sections": {
             "presence_section": {
@@ -288,7 +290,7 @@
             "time": "The lights reach full brightness at this time.",
             "days": "Days this alarm rings on.",
             "lights": "Lights that wake you up. Groups are split into their bulbs.",
-            "follow_iphone": "If the iPhone alarm (sent by the iOS Shortcut) is set for one of these days, use it instead of the time above."
+            "follow_iphone": "If the iPhone's next alarm is set for one of these days, use it instead of the time above. Needs the iOS Shortcut ([setup steps](https://github.com/WhatMeansGithub/adaptive-home-lighting#5-iphone-alarm--wake-up)) or a next-alarm sensor under Configure → Advanced."
           },
           "sections": {
             "presence_section": {

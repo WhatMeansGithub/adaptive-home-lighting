@@ -53,6 +53,7 @@ from .const import (
     CONF_USE_RGB,
     CONF_ONLY_ON_TURN_ON,
     CONF_RESET_ON_SLEEP,
+    CONF_KEEP_MANUAL_OFF,
     CONF_SEPARATE_COMMANDS,
     CONF_TAKE_OVER,
     CONF_TAKE_OVER_MODE,
@@ -137,6 +138,8 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 MINUTES = vol.All(vol.Coerce(float), vol.Range(min=0, max=720))
 
 # Schedule settings kept in the entry's options, with their defaults.
+MANUAL_STASH = f"{DOMAIN}_manual"
+
 SCHEDULE_DEFAULTS: dict[str, Any] = {
     S_MORNING_MODE: "clock",
     S_BRIGHTEN_START: DEFAULT_BRIGHTEN_START,
@@ -230,6 +233,7 @@ def entry_conf(entry: ConfigEntry) -> dict[str, Any]:
         CONF_TAKE_OVER_MODE: merged.get(CONF_TAKE_OVER_MODE, "pause_changed"),
         CONF_DETECT_NON_HA: bool(merged.get(CONF_DETECT_NON_HA, False)),
         CONF_RESET_ON_SLEEP: bool(merged.get(CONF_RESET_ON_SLEEP, True)),
+        CONF_KEEP_MANUAL_OFF: bool(merged.get(CONF_KEEP_MANUAL_OFF, False)),
         CONF_WAKE_UP: {
             CONF_WAKE_ALARM_SENSOR: merged.get(CONF_WAKE_ALARM_SENSOR) or None,
             CONF_WAKE_ENDS_SLEEP: bool(merged.get(CONF_WAKE_ENDS_SLEEP, True)),
@@ -272,6 +276,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     controller.entry_id = entry.entry_id
     controller.settings = {**entry_settings(entry), **controller.settings}
     hass.data[DOMAIN] = controller
+    # Saving settings reloads the integration: keep which lights are taken over.
+    if stash := hass.data.pop(MANUAL_STASH, None):
+        controller.manual, controller._manual_since = stash  # noqa: SLF001
 
     @callback
     def _clean_up_and_add_dashboard() -> None:
@@ -281,6 +288,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async_register_panel(hass, controller)
 
     controller.started_callbacks.append(_clean_up_and_add_dashboard)
+    from .panel import async_setup_frontend  # noqa: PLC0415
+
+    await async_setup_frontend(hass)
     from .entity import MAIN_MODEL, NAME, device_identifier  # noqa: PLC0415
 
     dr.async_get(hass).async_get_or_create(
@@ -302,6 +312,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     controller: AdaptiveHomeController | None = hass.data.get(DOMAIN)
     if controller is not None:
         controller.async_stop()
+        hass.data[MANUAL_STASH] = (controller.manual, controller._manual_since)  # noqa: SLF001
     from .panel import async_remove_panel  # noqa: PLC0415
 
     async_remove_panel(hass)

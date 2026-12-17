@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0
+
+- **Full-page settings**: *Adaptive Home* in the sidebar is now a settings page like the
+  automation editor, with tabs for the overview, wake-up alarms and every settings page
+  (brightness, sunrise & sunset, color & sleep, calibrate bulbs, takeover, lights,
+  advanced). The small Configure dialogs still work too.
+- **Wake-up alarms in one place**: a list showing days, time, next ring, lights, presence
+  and auto-off, with buttons to add, edit, test, switch on/off and delete.
+- **Fix: lights taken over by a scene were adapted again after saving any setting.** Saving
+  reloads the integration, which forgot which lights were taken over. Now it remembers.
+- New option **Stay taken over when switched off**: a light you or a scene changed keeps
+  those values even after switching it off and on, until you press *Resume adaptive
+  lighting*. (By default a plain switch-on adapts the light again.)
+- Clearer descriptions for *When a light is switched on with its own brightness or
+  color*, the next-alarm sensor and *Follow iPhone alarm*, with a link to the iPhone setup.
+
 ## 0.5.0
 
 - **Sunrise and sunset adjustments** (new page under Configure): sunrise and sunset

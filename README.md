@@ -56,16 +56,17 @@ No YAML is needed.
 
 ## 2. Where everything is
 
-On **Settings → Devices & services → Adaptive Home Lighting**:
+Open **Adaptive Home** in the sidebar. It is a full-page settings screen with tabs:
 
-- **Configure** opens the settings. Each topic is its own full-width page with a short
-  description under every field: *Brightness schedule*, *Color and sleep mode*,
-  *Calibrate bulbs*, *Manual changes and takeover*, *Lights*, *Advanced*.
-- **Add wake-up alarm** adds an alarm. Each alarm shows up as its own entry below the
-  integration; its **⋮ → Reconfigure** changes it, **Delete** removes it.
+- **Overview**: the master switches, *Resume adaptive lighting*, what the lights are aiming
+  for right now, and the next wake-up.
+- **Wake-up alarms**: all alarms with days, time, next ring, lights, presence and auto-off;
+  buttons to add, edit, test (2 min), switch on/off and delete.
+- **Brightness**, **Sunrise & sunset**, **Color & sleep**, **Calibrate bulbs**, **Takeover**,
+  **Lights**, **Advanced**: every setting, with a short description under each field.
 
-The **Adaptive Home** dashboard in the sidebar shows the master switches, the alarms (with
-on/off, next ring and a test button) and what the lights are aiming for right now.
+The same settings are also under Settings → Devices & services → Adaptive Home Lighting →
+**Configure**, and alarms under **Add wake-up alarm** there. The page needs an admin user.
 
 Entities:
 
