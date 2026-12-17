@@ -299,6 +299,8 @@ class AdaptiveHomeController:
         self.auto_off: AutoOff | None = None
         # Set while the calibration page is open: field label -> (light, kind).
         self.cal_fields: dict[str, tuple[str, str]] = {}
+        # What happened to which light and why (shown on the page).
+        self.activity: deque[dict[str, str]] = deque(maxlen=80)
         self._unsubs: list[CALLBACK_TYPE] = []
         self._state_unsub: CALLBACK_TYPE | None = None
         self._started = False
@@ -386,9 +388,9 @@ class AdaptiveHomeController:
             return
         if key == S_ENABLED and value:
             # Turning the master back on starts fresh.
-            self.reset_manual()
+            self.reset_manual(reason="Adaptive lighting switched on")
         if key == S_SLEEP and self.conf.get(CONF_RESET_ON_SLEEP, True):
-            self.reset_manual()
+            self.reset_manual(reason="sleep mode changed")
         if key in WAKE_SETTINGS or key.startswith("alarm_on:"):
             self.schedule_wake_up()
             return
@@ -402,6 +404,13 @@ class AdaptiveHomeController:
             await self.async_apply(transition=QUICK_TRANSITION, force=True)
 
     @callback
+    def log(self, entity_id: str, text: str) -> None:
+        """Remember (and debug-log) why a light was taken over or adapted."""
+        _LOGGER.debug("%s: %s", entity_id, text)
+        self.activity.appendleft(
+            {"time": dt_util.utcnow().isoformat(), "entity_id": entity_id, "text": text}
+        )
+
     def notify(self) -> None:
         """Tell entities that something changed."""
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
@@ -841,7 +850,7 @@ class AdaptiveHomeController:
             if keys & COLOR_KEYS:
                 changed.add("color")
             if changed:
-                self._mark_manual(eid, changed)
+                self._mark_manual(eid, changed, reason=f"light.{service} with {', '.join(sorted(keys & (BRIGHTNESS_KEYS | COLOR_KEYS)))}")
 
     def _on_scene(self, service: str | None, data: dict[str, Any]) -> None:
         """A scene is being applied: let it win, on the first try.
@@ -857,11 +866,13 @@ class AdaptiveHomeController:
         if service == "create":
             return
         lights: set[str] = set()
+        scene_name = "(scene.apply)"
         if service == "apply":
             lights.update(str(k) for k in (data.get("entities") or {}))
         else:
             for scene_id in self._referenced_entities(data, "scene."):
                 state = self.hass.states.get(scene_id)
+                scene_name = (state.attributes.get("friendly_name") if state else None) or scene_id
                 members = state.attributes.get(ATTR_ENTITY_ID) if state else None
                 if isinstance(members, list | tuple):
                     lights.update(m for m in members if isinstance(m, str))
@@ -871,11 +882,19 @@ class AdaptiveHomeController:
                 expanded.update(self._expand(eid))
         now = dt_util.utcnow()
         self._scene_until = now + dt.timedelta(seconds=SCENE_WINDOW)
+        if not expanded:
+            self.log(
+                "scene",
+                f"{scene_name} started; Home Assistant can't see its lights, so lights "
+                f"that change in the next {SCENE_WINDOW} s are taken over",
+            )
         managed = set(self.managed_lights())
         for eid in expanded & managed:
             state = self.hass.states.get(eid)
             if state is not None and state.state == STATE_ON:
-                self._mark_manual(eid, {"brightness", "color"}, from_scene=True)
+                self._mark_manual(
+                    eid, {"brightness", "color"}, from_scene=True, reason=f"scene {scene_name}"
+                )
             else:
                 self._turn_on_with_attrs[eid] = now
         if self.wake:
@@ -886,19 +905,30 @@ class AdaptiveHomeController:
         return self._scene_until is not None and dt_util.utcnow() < self._scene_until
 
     def _mark_manual(
-        self, entity_id: str, what: set[str], *, from_scene: bool = False
+        self,
+        entity_id: str,
+        what: set[str],
+        *,
+        from_scene: bool = False,
+        reason: str = "changed by hand",
     ) -> None:
         """A light was changed by hand: stop adapting what changed (or all)."""
         self._touch({entity_id})
         if not self.conf.get(CONF_TAKE_OVER, True):
             # Take-over off: the next update simply puts it back.
             self._last_sent.pop(entity_id, None)
+            self.log(entity_id, f"{reason}, but takeover is off: it will be adapted again")
             return
         if from_scene or self.conf.get(CONF_TAKE_OVER_MODE) == "pause_all":
             what = {"brightness", "color"}
-        self._set_manual(entity_id, what)
+        self._set_manual(entity_id, what, reason=reason)
 
-    def _set_manual(self, entity_id: str, what: set[str]) -> None:
+    def _set_manual(
+        self, entity_id: str, what: set[str], *, reason: str = "changed by hand"
+    ) -> None:
+        if not what <= self.manual.get(entity_id, set()):
+            parts = " and ".join(sorted(what))
+            self.log(entity_id, f"taken over ({parts} left alone): {reason}")
         self.manual.setdefault(entity_id, set()).update(what)
         self._manual_since[entity_id] = dt_util.utcnow()
         self._last_sent.pop(entity_id, None)
@@ -932,16 +962,15 @@ class AdaptiveHomeController:
             elif kelvin is not None and abs(kelvin - sent[ATTR_COLOR_TEMP_KELVIN]) > 150:
                 changed.add("color")
         if changed:
-            _LOGGER.debug("%s changed outside Home Assistant: %s", entity_id, changed)
-            self._mark_manual(entity_id, changed)
+            self._mark_manual(entity_id, changed, reason="changed outside Home Assistant")
 
     def set_manual_control(self, lights: set[str], manual: bool) -> None:
         """Mark lights as manually controlled (or hand them back)."""
         if manual:
             for eid in lights:
-                self._set_manual(eid, {"brightness", "color"})
+                self._set_manual(eid, {"brightness", "color"}, reason="set_manual_control")
         else:
-            self.reset_manual(lights)
+            self.reset_manual(lights, reason="set_manual_control")
 
     def _expire_manual(self, now: dt.datetime) -> None:
         minutes = self.conf[CONF_MANUAL_RESET]
@@ -950,12 +979,16 @@ class AdaptiveHomeController:
         limit = dt.timedelta(minutes=minutes)
         for eid, since in list(self._manual_since.items()):
             if now - since >= limit:
-                self.reset_manual({eid})
+                self.reset_manual({eid}, reason=f"{minutes:g} min passed")
 
-    def reset_manual(self, lights: set[str] | None = None) -> None:
+    def reset_manual(
+        self, lights: set[str] | None = None, *, reason: str = "Resume adaptive lighting"
+    ) -> None:
         """Forget manual changes (all lights, or the given ones)."""
         targets = set(self.manual) if lights is None else lights
         for eid in targets:
+            if self.manual.get(eid):
+                self.log(eid, f"adapting again: {reason}")
             self.manual.pop(eid, None)
             self._manual_since.pop(eid, None)
             self._last_sent.pop(eid, None)
@@ -969,7 +1002,7 @@ class AdaptiveHomeController:
             return
         if new.state == STATE_OFF:
             if not self.conf.get(CONF_KEEP_MANUAL_OFF):
-                self.reset_manual({eid})
+                self.reset_manual({eid}, reason="switched off")
             self._last_sent.pop(eid, None)
             if self.wake:
                 self.wake.lights.discard(eid)
@@ -980,7 +1013,9 @@ class AdaptiveHomeController:
         if not turned_on:
             if old is not None and old.state == STATE_ON and new.state == STATE_ON:
                 if self._in_scene_window() and eid in self.managed_lights():
-                    self._mark_manual(eid, {"brightness", "color"}, from_scene=True)
+                    self._mark_manual(
+                        eid, {"brightness", "color"}, from_scene=True, reason="changed by a scene"
+                    )
                     return
                 self._detect_outside_change(eid, new)
             return
@@ -988,7 +1023,9 @@ class AdaptiveHomeController:
             return
         if self._in_scene_window() and self.conf[CONF_ADAPT_ON_TURN_ON] == "bare_only":
             self._turn_on_with_attrs.pop(eid, None)
-            self._mark_manual(eid, {"brightness", "color"}, from_scene=True)
+            self._mark_manual(
+                eid, {"brightness", "color"}, from_scene=True, reason="switched on by a scene"
+            )
             return
         with_attrs = self._turn_on_with_attrs.pop(eid, None)
         if (
@@ -996,9 +1033,20 @@ class AdaptiveHomeController:
             and self.conf[CONF_ADAPT_ON_TURN_ON] == "bare_only"
             and dt_util.utcnow() - with_attrs < dt.timedelta(seconds=10)
         ):
-            self._mark_manual(eid, {"brightness", "color"})
+            self._mark_manual(
+                eid,
+                {"brightness", "color"},
+                reason="switched on with its own brightness or color",
+            )
             return
         if eid in self.managed_lights():
+            paused = self.manual.get(eid, set())
+            if paused >= {"brightness", "color"}:
+                self.log(eid, "switched on: left alone (still taken over)")
+            elif paused:
+                self.log(eid, f"switched on: adapted, except {' and '.join(sorted(paused))}")
+            else:
+                self.log(eid, "switched on (plain switch-on): adapted")
             await self.async_apply(
                 transition=self.conf[CONF_INITIAL_TRANSITION], force=True, only={eid}
             )

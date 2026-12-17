@@ -73,6 +73,12 @@ const STYLE = `
     box-shadow: inset 0 0 0 1px rgba(0,0,0,.05); }
   .swatch.big { width: 64px; height: 64px; }
   .swatch-k { font-size: 12px; color: var(--secondary-text-color); text-align: right; min-width: 56px; }
+  .activity { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+  .activity li { display: grid; grid-template-columns: 70px minmax(120px, 200px) 1fr; gap: 8px; padding: 6px 0;
+    border-bottom: 1px solid var(--divider-color); }
+  .activity .when { color: var(--secondary-text-color); }
+  .activity .who { font-weight: 500; }
+  @media (max-width: 600px) { .activity li { grid-template-columns: 60px 1fr; } .activity .what { grid-column: 1 / -1; } }
   .screen-note { font-size: 13px; color: var(--secondary-text-color); margin: 8px 0 0; }
   .cal-row { display: grid; grid-template-columns: minmax(110px, 160px) 1fr 96px; gap: 12px; align-items: center; padding: 4px 0; }
   .cal-row label { font-size: 14px; color: var(--secondary-text-color); }
@@ -348,6 +354,42 @@ class AdaptiveHomePanel extends HTMLElement {
     }
     alarms.body.appendChild(this._button("Open wake-up alarms", () => this._showTab("alarms"), "primary"));
     content.appendChild(alarms.card);
+
+    const act = this._card(
+      "Recent activity",
+      "Why each light was taken over, left alone or adapted. Handy to check what happens after a scene.",
+    );
+    const list = this._el("ul", { class: "activity" });
+    act.body.appendChild(list);
+    content.appendChild(act.card);
+    const fill = (items) => {
+      list.innerHTML = "";
+      if (!items.length) list.appendChild(this._el("li", { class: "muted" }, "Nothing yet."));
+      for (const item of items) {
+        const li = this._el("li");
+        const tz = this._hass.locale?.time_zone !== "local" ? this._hass.config?.time_zone : undefined;
+        li.appendChild(
+          this._el("span", { class: "when" }, new Date(item.time).toLocaleTimeString(this._hass.locale?.language, { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: tz })),
+        );
+        const name = this._hass.states[item.entity_id]?.attributes.friendly_name || item.entity_id;
+        li.appendChild(this._el("span", { class: "who" }, name));
+        li.appendChild(this._el("span", { class: "what" }, item.text));
+        list.appendChild(li);
+      }
+    };
+    fill(ov.activity || []);
+    clearInterval(this._activityTimer);
+    this._activityTimer = setInterval(async () => {
+      if (this._tab !== "overview" || !this.isConnected) {
+        clearInterval(this._activityTimer);
+        return;
+      }
+      try {
+        fill((await this._fetchOverview()).activity || []);
+      } catch (_err) {
+        // Reloading.
+      }
+    }, 3000);
   }
 
   // ----------------------------------------------------------------- alarms

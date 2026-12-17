@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3
+
+- **Recent activity** on the Overview tab: for every light, when and why it was taken over
+  (and by which scene), left alone, or adapted again (switched off, Resume, sleep mode,
+  timer). Updates every few seconds, so you can watch what happens after a scene.
+- The same messages go to the debug log (`custom_components.adaptive_home: debug`).
+
 ## 0.6.2
 
 - Calibration: each bulb has its own box with its name, color offset and brightness.

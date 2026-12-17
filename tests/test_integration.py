@@ -707,3 +707,18 @@ async def test_default_resumes_after_off_and_on(hass, lights, freezer):
     await hass.async_block_till_done()
     assert manual(hass) == {}
     assert hass.states.get("light.lifx").attributes["brightness"] == 255
+
+
+async def test_activity_log_explains_takeover(hass, lights, freezer):
+    hass.states.async_set("scene.movie", "x", {"entity_id": ["light.lifx"], "friendly_name": "Movie"})
+    await setup(hass, freezer, "2026-12-17 12:00:00+01:00")
+    register_scene(hass, lights, {"light.lifx": {"brightness": 50}})
+    await hass.services.async_call("scene", "turn_on", {"entity_id": "scene.movie"}, blocking=True)
+    freezer.tick(dt.timedelta(seconds=20))
+    await hass.services.async_call("light", "turn_off", {"entity_id": "light.lifx"}, blocking=True)
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lifx"}, blocking=True)
+    await hass.async_block_till_done()
+    texts = [a["text"] for a in hass.data[DOMAIN].activity if a["entity_id"] == "light.lifx"][::-1]
+    assert texts[0].startswith("taken over") and texts[0].endswith("scene Movie")
+    assert texts[1] == "adapting again: switched off"
+    assert texts[2] == "switched on (plain switch-on): adapted"

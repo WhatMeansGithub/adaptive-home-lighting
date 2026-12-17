@@ -119,6 +119,7 @@ def overview(hass: HomeAssistant, controller: AdaptiveHomeController) -> dict[st
         "target_brightness": eid("sensor", "target_brightness"),
         "target_color_temp": eid("sensor", "target_color_temp"),
         "alarms": alarms,
+        "activity": list(controller.activity)[:40],
         "wake_up_running": controller.wake is not None,
         "wake_up_alarm": controller.wake.alarm.name if controller.wake else None,
     }
