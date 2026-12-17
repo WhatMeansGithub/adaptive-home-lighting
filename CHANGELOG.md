@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2
+
+- Calibration: each bulb has its own box with its name, color offset and brightness.
+- Color squares show what the reference color, and each bulb with its offset, should look
+  like (approximate; turn off Night Shift, True Tone or blue-light filters to compare).
+- Color offset range is now ±2500 K in 50 K steps (brightness 10–200 % in 1 % steps).
+- The page shows the installed version at the top right. After updating in HACS, restart
+  Home Assistant and reload the browser page.
+
 ## 0.6.1
 
 - **Live calibration**: on the *Calibrate bulbs* tab the bulbs change while you drag, no

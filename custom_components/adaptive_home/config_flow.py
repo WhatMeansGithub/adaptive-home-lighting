@@ -411,7 +411,7 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
             value = self._cal_values[eid][kind]
             if kind == "offset":
                 bulb_fields[vol.Optional(field_key, default=value)] = _num(
-                    -1000, 1000, 10, "K"
+                    -2500, 2500, 50, "K"
                 )
             else:
                 bulb_fields[vol.Optional(field_key, default=value)] = _num(

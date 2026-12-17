@@ -100,6 +100,7 @@ def overview(hass: HomeAssistant, controller: AdaptiveHomeController) -> dict[st
         )
     return {
         "entry_id": controller.entry_id,
+        "version": hass.data.get(_VERSION),
         "masters": [
             e
             for e in (

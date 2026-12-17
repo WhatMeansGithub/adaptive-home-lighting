@@ -62,7 +62,18 @@ const STYLE = `
   .empty { text-align: center; padding: 32px 16px; color: var(--secondary-text-color); }
   ha-form { display: block; max-width: 760px; }
   .cal { max-width: 700px; }
-  .cal h3 { font-size: 16px; font-weight: 500; margin: 20px 0 4px; }
+  .cal h3 { font-size: 16px; font-weight: 500; margin: 0 0 8px; }
+  .bulb { border: 1px solid var(--divider-color); border-radius: 12px; padding: 12px 16px; margin-top: 12px;
+    background: var(--secondary-background-color, transparent); }
+  .bulb .eid { font-size: 12px; color: var(--secondary-text-color); font-weight: 400; margin-left: 6px; }
+  .version { font-size: 12px; opacity: .7; }
+  .bulb-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .bulb-head h3 { margin: 0; flex: 1; }
+  .swatch { width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--divider-color); flex: none;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.05); }
+  .swatch.big { width: 64px; height: 64px; }
+  .swatch-k { font-size: 12px; color: var(--secondary-text-color); text-align: right; min-width: 56px; }
+  .screen-note { font-size: 13px; color: var(--secondary-text-color); margin: 8px 0 0; }
   .cal-row { display: grid; grid-template-columns: minmax(110px, 160px) 1fr 96px; gap: 12px; align-items: center; padding: 4px 0; }
   .cal-row label { font-size: 14px; color: var(--secondary-text-color); }
   .cal-row input[type=range] { width: 100%; accent-color: var(--primary-color); }
@@ -73,6 +84,16 @@ const STYLE = `
   .cal-live { font-size: 13px; color: var(--secondary-text-color); margin: 8px 0 0; }
   @media (max-width: 600px) { .cal-row { grid-template-columns: 1fr 80px; } .cal-row label { grid-column: 1 / -1; } }
 `;
+
+/** Approximate sRGB of a color temperature (Tanner Helland's fit). */
+function kelvinToRgb(kelvin) {
+  const t = Math.min(40000, Math.max(1000, kelvin)) / 100;
+  const clamp = (v) => Math.round(Math.min(255, Math.max(0, v)));
+  const r = t <= 66 ? 255 : 329.698727446 * (t - 60) ** -0.1332047592;
+  const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * (t - 60) ** -0.0755148492;
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+  return `rgb(${clamp(r)}, ${clamp(g)}, ${clamp(b)})`;
+}
 
 class AdaptiveHomePanel extends HTMLElement {
   constructor() {
@@ -123,6 +144,7 @@ class AdaptiveHomePanel extends HTMLElement {
       console.warn("Adaptive Home: translations", err);
     }
     await this._loadHelpers();
+    this._fetchOverview().catch(() => {});
     this._showTab(this._tab);
   }
 
@@ -154,7 +176,7 @@ class AdaptiveHomePanel extends HTMLElement {
   _renderShell() {
     const root = this.shadowRoot;
     root.innerHTML = `<style>${STYLE}</style>
-      <div class="toolbar"><span class="menu"></span><span class="title">Adaptive Home</span></div>
+      <div class="toolbar"><span class="menu"></span><span class="title">Adaptive Home</span><span class="version"></span></div>
       <div class="tabs"></div>
       <div class="content"></div>`;
     if (customElements.get("ha-menu-button")) {
@@ -207,6 +229,8 @@ class AdaptiveHomePanel extends HTMLElement {
 
   async _fetchOverview() {
     this._overview = await this._hass.callWS({ type: `${DOMAIN}/overview` });
+    const v = this.shadowRoot.querySelector(".version");
+    if (v && this._overview.version) v.textContent = `v${this._overview.version}`;
     return this._overview;
   }
 
@@ -617,7 +641,8 @@ class AdaptiveHomePanel extends HTMLElement {
     let timer = null;
     let sending = false;
     let again = false;
-    const live = this._el("p", { class: "cal-live" }, "Changes show on the lights as you move a slider.");
+    const hint = "Changes show on the lights as you move a slider. Lights that are off don't change: switch them on first.";
+    const live = this._el("p", { class: "cal-live" }, hint);
     const preview = async () => {
       if (sending) {
         again = true;
@@ -626,7 +651,7 @@ class AdaptiveHomePanel extends HTMLElement {
       sending = true;
       try {
         await this._hass.callWS({ type: `${DOMAIN}/calibration_preview`, values: data });
-        live.textContent = "Changes show on the lights as you move a slider.";
+        live.textContent = hint;
       } catch (err) {
         live.textContent = `Couldn't show the change: ${err.message || err.code || err}`;
       } finally {
@@ -657,6 +682,7 @@ class AdaptiveHomePanel extends HTMLElement {
         target[field.name] = n;
         range.value = n;
         num.value = n;
+        this._calSwatches?.();
         schedule();
       };
       range.addEventListener("input", () => set(range.value));
@@ -668,24 +694,81 @@ class AdaptiveHomePanel extends HTMLElement {
       r.appendChild(box);
       return r;
     };
-    let lastBulb = null;
+    // Swatches: what the reference (and each bulb with its offset) should look like.
+    const swatches = [];
+    const refData = () => data.reference || {};
+    const updateSwatches = () => {
+      for (const sw of swatches) sw();
+    };
+    const box = (title, sub, swatchFn, big) => {
+      const el = this._el("div", { class: "bulb" });
+      const head = this._el("div", { class: "bulb-head" });
+      const h = this._el("h3", {}, title);
+      if (sub) h.appendChild(this._el("span", { class: "eid" }, sub));
+      head.appendChild(h);
+      if (swatchFn) {
+        const k = this._el("span", { class: "swatch-k" });
+        const sq = this._el("div", { class: `swatch ${big ? "big" : ""}` });
+        head.appendChild(k);
+        head.appendChild(sq);
+        swatches.push(() => {
+          const kelvin = swatchFn();
+          sq.style.background = kelvinToRgb(kelvin);
+          k.textContent = `${Math.round(kelvin)} K`;
+        });
+      }
+      el.appendChild(head);
+      wrap.appendChild(el);
+      return el;
+    };
+    const stateFor = (name) =>
+      Object.values(this._hass.states).find(
+        (st) => st.entity_id.startsWith("light.") && (st.attributes.friendly_name === name || st.entity_id === name),
+      );
+    const bulbs = new Map();
     for (const field of step.data_schema || []) {
       if (field.type === "expandable") {
         data[field.name] = {};
-        wrap.appendChild(this._el("h3", {}, this._t(`options.step.calibrate.sections.${field.name}.name`) || "Reference"));
+        const el = box(
+          this._t(`options.step.calibrate.sections.${field.name}.name`) || "Reference",
+          "what every light shows now",
+          () => Number(refData().reference_color || 2700),
+          true,
+        );
         for (const f of field.schema || []) {
           const label = this._t(`options.step.calibrate.sections.${field.name}.data.${f.name}`) || f.name;
-          wrap.appendChild(row(f, label.replace(/^Reference (\w)/, (_m, c) => c.toUpperCase()), data[field.name]));
+          el.appendChild(row(f, label.replace(/^Reference (\w)/, (_m, c) => c.toUpperCase()), data[field.name]));
         }
+        el.appendChild(
+          this._el(
+            "p",
+            { class: "screen-note" },
+            "The color squares are only a guide: every screen shows colors a little differently. " +
+              "For the closest match, turn off Night Shift, True Tone and any blue-light or night filter on this screen.",
+          ),
+        );
       } else if (field.selector?.number) {
         const [bulb, kind] = field.name.split(" · ");
-        if (bulb !== lastBulb) {
-          wrap.appendChild(this._el("h3", {}, bulb));
-          lastBulb = bulb;
+        if (!bulbs.has(bulb)) {
+          const st = stateFor(bulb);
+          const lo = st?.attributes.min_color_temp_kelvin;
+          const hi = st?.attributes.max_color_temp_kelvin;
+          const offsetField = `${bulb} · color offset`;
+          bulbs.set(
+            bulb,
+            box(bulb, null, () => {
+              let k = Number(refData().reference_color || 2700) + Number(data[offsetField] || 0);
+              if (lo) k = Math.max(lo, k);
+              if (hi) k = Math.min(hi, k);
+              return k;
+            }),
+          );
         }
-        wrap.appendChild(row(field, kind === "brightness" ? "Brightness" : "Color offset", data));
+        bulbs.get(bulb).appendChild(row(field, kind === "brightness" ? "Brightness" : "Color offset", data));
       }
     }
+    updateSwatches();
+    this._calSwatches = updateSwatches;
     wrap.appendChild(live);
 
     const actions = this._el("div", { class: "form-actions" });
