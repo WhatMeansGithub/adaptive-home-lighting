@@ -1,0 +1,11 @@
+Adaptive Home Lighting
+Copyright 2026 Adaptive Home Lighting contributors
+
+This product includes software derived from Adaptive Lighting
+(https://github.com/basnijholt/adaptive-lighting),
+Copyright Bas Nijholt and contributors,
+licensed under the Apache License, Version 2.0.
+
+The sun-position colour temperature curve in
+custom_components/adaptive_home/curves.py is ported from Adaptive Lighting
+and was modified for this project.

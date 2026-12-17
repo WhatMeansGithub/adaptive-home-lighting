@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Adaptive Home Lighting",
+        "description": "Pick the lights to adapt: single bulbs or light groups. Groups are split into their bulbs, so every bulb gets its own color offset and brightness scale. After setup, open the \"Adaptive Home\" dashboard in the sidebar: it has every setting with a short explanation.",
+        "data": {
+          "lights": "Lights"
+        }
+      },
+      "wake_up": {
+        "title": "Wake-up light",
+        "description": "Which lights should brighten for the wake-up light? All lights are picked by default.",
+        "data": {
+          "wake_up_lights": "Wake-up lights"
+        }
+      }
+    },
+    "error": {
+      "no_lights": "Pick at least one light."
+    },
+    "abort": {
+      "already_configured": "Adaptive Home is already set up. Use Configure to change it.",
+      "single_instance_allowed": "Adaptive Home is already set up. Use Configure to change it."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Adaptive Home options",
+        "description": "Schedules, wake-up alarms and calibration are on the \"Adaptive Home\" dashboard in the sidebar. Here: which lights take part, and how commands are sent.",
+        "data": {
+          "lights": "Lights to adapt",
+          "wake_up_lights": "Wake-up lights",
+          "lights_without_brightness": "Lights that keep their own brightness (color still adapts)",
+          "lights_without_color": "Lights that keep their own color (brightness still adapts)",
+          "alarm_sensor": "Alarm sensor (optional, any timestamp sensor or input_datetime)",
+          "separate_turn_on_commands": "Send brightness and color as separate commands (recommended for IKEA bulbs)",
+          "transition": "Fade time of each update",
+          "interval": "Update every",
+          "initial_transition": "Fade time when a light is switched on",
+          "manual_control_reset": "Resume adapting manually changed lights after (0 = when turned off)",
+          "adapt_on_turn_on": "When a light is switched on with its own brightness or color",
+          "turn_off_sleep_mode": "Wake-up turns sleep mode off",
+          "lights_without_fade": "Lights that flash or jump when fading (they get instant small changes instead)"
+        }
+      }
+    },
+    "error": {
+      "no_lights": "Pick at least one light."
+    }
+  },
+  "selector": {
+    "adapt_on_turn_on": {
+      "options": {
+        "always": "Adapt it anyway",
+        "bare_only": "Leave it as it was set (e.g. scenes)"
+      }
+    }
+  },
+  "services": {
+    "apply": {
+      "name": "Apply now",
+      "description": "Send the current targets to the lights right away.",
+      "fields": {
+        "entity_id": {
+          "name": "Lights",
+          "description": "Only these lights (default: all)."
+        },
+        "transition": {
+          "name": "Transition",
+          "description": "Fade time in seconds."
+        },
+        "reset_manual_control": {
+          "name": "Reset manual control",
+          "description": "Also take back lights that were changed by hand."
+        }
+      }
+    },
+    "reset_manual_control": {
+      "name": "Reset manual control",
+      "description": "Let lights that were changed by hand follow the schedule again.",
+      "fields": {
+        "entity_id": {
+          "name": "Lights",
+          "description": "Only these lights (default: all)."
+        }
+      }
+    },
+    "start_wake_up": {
+      "name": "Start wake-up",
+      "description": "Start a wake-up ramp now.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes (default: the wake-up duration setting)."
+        }
+      }
+    },
+    "stop_wake_up": {
+      "name": "Stop wake-up",
+      "description": "Stop a running wake-up ramp."
+    },
+    "set_iphone_alarm": {
+      "name": "Set iPhone alarm",
+      "description": "Report the iPhone's next alarm. Send nothing to clear it.",
+      "fields": {
+        "alarm": {
+          "name": "Alarm",
+          "description": "Date and time of the next alarm, or just a time."
+        }
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "morning_follows": {
+        "state": {
+          "clock": "Fixed time",
+          "sun": "Sunrise (+ offset)"
+        }
+      },
+      "evening_follows": {
+        "state": {
+          "clock": "Fixed time",
+          "sun": "Sunset (+ offset)"
+        }
+      },
+      "curve": {
+        "state": {
+          "linear": "Linear",
+          "smooth": "Smooth",
+          "slow_start": "Slow start (stays bright longer)",
+          "fast_start": "Fast start",
+          "late": "Late (most change at the end)"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+apply:
+  fields:
+    entity_id:
+      selector:
+        entity:
+          domain: light
+          multiple: true
+    transition:
+      selector:
+        number:
+          min: 0
+          max: 300
+          unit_of_measurement: s
+    reset_manual_control:
+      selector:
+        boolean:
+reset_manual_control:
+  fields:
+    entity_id:
+      selector:
+        entity:
+          domain: light
+          multiple: true
+start_wake_up:
+  fields:
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: min
+stop_wake_up:
+set_iphone_alarm:
+  fields:
+    alarm:
+      example: "2026-12-18T06:45:00+01:00"
+      selector:
+        text:
