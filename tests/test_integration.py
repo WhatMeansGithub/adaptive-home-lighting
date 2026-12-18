@@ -801,3 +801,19 @@ async def test_plain_switch_on_sends_scene_color_right_away(hass, lights, freeze
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert len(for_light(lights, "light.lifx")) == len(sent) + 1  # the follow-up for slow bulbs
+
+
+async def test_sleep_mode_can_use_rgb(hass, lights, freezer):
+    await setup(
+        hass, freezer, "2026-12-17 23:00:00+01:00",
+        options={"sleep_use_rgb": True, "sleep_rgb_color": [255, 20, 0]},
+    )
+    lights.clear()
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.adaptive_home_sleep_mode"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    lifx = for_light(lights, "light.lifx")[-1].data
+    assert tuple(lifx["rgb_color"]) == (255, 20, 0) and "color_temp_kelvin" not in lifx
+    ikea = for_light(lights, "light.ikea_1")[-1].data  # no color: keeps color temperature
+    assert "color_temp_kelvin" in ikea and "rgb_color" not in ikea

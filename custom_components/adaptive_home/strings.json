@@ -96,7 +96,12 @@
             "description": "Used on all lights while the Sleep mode switch is on.",
             "data": {
               "sleep_brightness": "Brightness",
-              "sleep_color_temp": "Color"
+              "sleep_color_temp": "Color temperature",
+              "sleep_use_rgb": "Use RGB color (for a red night light)",
+              "sleep_rgb_color": "RGB color"
+            },
+            "data_description": {
+              "sleep_use_rgb": "Color bulbs show the RGB color below instead of a color temperature, so they can go red. Bulbs without color keep the color temperature."
             }
           }
         }

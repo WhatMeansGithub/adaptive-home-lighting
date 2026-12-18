@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.7
+
+- Sleep mode can use an RGB color: tick "Use RGB color" under Color & sleep → Sleep mode and pick a color (red by default). Color bulbs then show that color instead of a color temperature. Bulbs without color keep the sleep color temperature.
+- A taken-over light's RGB color is no longer overwritten while it is taken over.
+
 ## 0.6.6
 
 - Shorter white flash when a taken-over light is switched back on. When you switch it on from Home Assistant, the dashboard or HomeKit, its scene brightness and color are now sent along with the switch-on, instead of after the bulb reports that it's on. The second send after 2 seconds stays, for bulbs that ignore the first one.

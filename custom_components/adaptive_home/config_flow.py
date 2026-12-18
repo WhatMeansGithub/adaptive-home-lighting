@@ -330,6 +330,8 @@ class AdaptiveHomeOptionsFlow(OptionsFlow):
                         {
                             _opt(cur, "sleep_brightness"): PERCENT,
                             _opt(cur, "sleep_color_temp"): _num(1000, 6500, 50, "K"),
+                            _opt(cur, "sleep_use_rgb", False): BOOL,
+                            _opt(cur, "sleep_rgb_color"): selector.ColorRGBSelector(),
                         }
                     ),
                     {"collapsed": False},

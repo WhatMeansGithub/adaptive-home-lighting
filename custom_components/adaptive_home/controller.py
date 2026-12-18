@@ -138,6 +138,9 @@ S_EARLIEST_SUNSET = "earliest_sunset"
 S_LATEST_SUNRISE = "latest_sunrise"
 # What the sun adjustments (offsets + clamps) apply to.
 S_SUN_ADJUST_COLOR = "sun_adjust_color"
+S_SLEEP_USE_RGB = "sleep_use_rgb"
+S_SLEEP_RGB_COLOR = "sleep_rgb_color"
+DEFAULT_SLEEP_RGB_COLOR = [255, 40, 0]
 S_SUN_ADJUST_BRIGHTNESS = "sun_adjust_brightness"
 S_CAL_COLOR_TEMP = "calibration_color_temp"
 S_CAL_BRIGHTNESS = "calibration_brightness"
@@ -160,6 +163,8 @@ APPLY_NOW = {
     S_CURVE,
     S_SLEEP_BRIGHTNESS,
     S_SLEEP_COLOR_TEMP,
+    S_SLEEP_USE_RGB,
+    S_SLEEP_RGB_COLOR,
     S_MORNING_MODE,
     S_EVENING_MODE,
     S_SUNRISE_OFFSET,
@@ -769,7 +774,7 @@ class AdaptiveHomeController:
                     k: v
                     for k, v in chunk.items()
                     if not (k == ATTR_BRIGHTNESS and "brightness" in manual)
-                    and not (k == ATTR_COLOR_TEMP_KELVIN and "color" in manual)
+                    and not (k in (ATTR_COLOR_TEMP_KELVIN, ATTR_RGB_COLOR) and "color" in manual)
                 }
                 if not chunk:
                     continue
@@ -825,6 +830,14 @@ class AdaptiveHomeController:
             data = self._light_payload(
                 eid, brightness if do_b else None, kelvin if do_c else None
             )
+            if do_c and reason == "sleep" and self.settings.get(S_SLEEP_USE_RGB):
+                modes = (state.attributes.get("supported_color_modes") or [])
+                if color_supported(modes):
+                    # A red night light: the bulb's RGB, not its whites.
+                    data.pop(ATTR_COLOR_TEMP_KELVIN, None)
+                    data[ATTR_RGB_COLOR] = tuple(
+                        int(v) for v in (self.settings.get(S_SLEEP_RGB_COLOR) or DEFAULT_SLEEP_RGB_COLOR)
+                    )
             if not data:
                 continue
             if not force and self._last_sent.get(eid) == data:
